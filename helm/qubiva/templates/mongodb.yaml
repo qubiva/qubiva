@@ -21,6 +21,15 @@ spec:
         component: mongodb
     spec:
       terminationGracePeriodSeconds: 30
+      # The replica set member host is the Service name (<fullname>-mongo).
+      # On restart mongod must recognise that host as itself; via the Service
+      # that fails (the pod is not routable yet), leaving it "not a member"
+      # with no primary forever. Resolving the name to loopback inside this pod
+      # makes the self-check succeed immediately. Other pods still use the Service.
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames:
+            - {{ include "qubiva.fullname" . }}-mongo
       containers:
         - name: mongodb
           image: {{ .Values.mongodb.image }}

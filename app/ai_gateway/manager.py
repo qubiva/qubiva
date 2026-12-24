@@ -442,7 +442,8 @@ class AIGatewayManager:
             logger.warning("AI_GATEWAY_DATABASE_URL not set; skipping spend log retention purge")
             return {"rows_deleted": 0, "skipped": True}
 
-        cutoff = datetime.now(tz=timezone.utc) - timedelta(days=days)
+        # LiteLLM stores startTime as timestamp WITHOUT time zone (UTC)
+        cutoff = (datetime.now(tz=timezone.utc) - timedelta(days=days)).replace(tzinfo=None)
         try:
             conn = await asyncpg.connect(db_url)
             try:

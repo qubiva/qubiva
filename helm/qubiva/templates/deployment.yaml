@@ -71,13 +71,22 @@ spec:
                 name: {{ include "qubiva.fullname" . }}-env
             - secretRef:
                 name: {{ include "qubiva.secretName" . }}
-          {{- if .Values.aiGateway.postgresql.enabled }}
+          {{- if and .Values.aiGateway.enabled .Values.aiGateway.postgresql.enabled }}
+          # Built from the same secret keys the gateway uses, so the generated
+          # password is picked up (the values file password may be empty).
           env:
-            - name: AI_GATEWAY_DATABASE_URL
+            - name: _AG_DB_USER
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "qubiva.fullname" . }}-ai-gateway-db-url
-                  key: url
+                  name: {{ include "qubiva.secretName" . }}
+                  key: AI_GATEWAY_DB_USERNAME
+            - name: _AG_DB_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "qubiva.secretName" . }}
+                  key: AI_GATEWAY_DB_PASSWORD
+            - name: AI_GATEWAY_DATABASE_URL
+              value: "postgresql://$(_AG_DB_USER):$(_AG_DB_PASS)@{{ include "qubiva.fullname" . }}-ai-gateway-db:5432/{{ .Values.aiGateway.postgresql.database }}"
           {{- end }}
           volumeMounts:
             - name: app-config

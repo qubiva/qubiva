@@ -278,19 +278,4 @@ spec:
         - port: {{ .Values.aiGateway.service.port }}
           protocol: TCP
     {{- end }}
----
-# Secret: PostgreSQL connection URL (constructed from credentials)
-{{- if .Values.aiGateway.postgresql.enabled }}
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {{ include "qubiva.fullname" . }}-ai-gateway-db-url
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "qubiva.labels" . | nindent 4 }}
-    component: ai-gateway
-type: Opaque
-stringData:
-  url: "postgresql://{{ .Values.secrets.aiGatewayDbUsername }}:{{ .Values.secrets.aiGatewayDbPassword }}@{{ include "qubiva.fullname" . }}-ai-gateway-db:5432/{{ .Values.aiGateway.postgresql.database }}"
-{{- end }}
 {{- end }}
