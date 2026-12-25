@@ -1554,6 +1554,7 @@
     "plugin_versions": {
       "aws": "1.38.2",
       "azure": "1.8.0",
+      "azuread": "1.11.1",
       "gcp": "0.52.0"
     }
   },

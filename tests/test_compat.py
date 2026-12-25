@@ -70,6 +70,15 @@ def stubbed(monkeypatch):
     monkeypatch.setattr(compat, "load_mod", lambda repo, tag: mods[repo])
     monkeypatch.setattr(compat, "latest_stable_tag", lambda repo: "v9.9.9")
     monkeypatch.setattr(compat, "repo_exists", lambda repo: True)
+    monkeypatch.setattr(compat, "load_bundle", lambda *a: CONSISTENT_BUNDLE)
+
+
+CONSISTENT_BUNDLE = {
+    "steampipe": "v2.6.0", "powerpipe": "v1.9.4",
+    "plugins": {"aws": "1.38.2", "azure": "1.19.3", "azuread": "1.11.1", "gcp": "1.16.0"},
+    "mods": {"github.com/turbot/steampipe-mod-aws-compliance": "v1.14.0",
+             "github.com/turbot/steampipe-mod-aws-perimeter": "v1.0.1"},
+}
 
 
 def messages(res, level):
@@ -99,6 +108,32 @@ def test_static_passes_a_consistent_config(stubbed):
         }},
     }
     res = compat.run_static(cfg, upstream=False)
+    assert res.errors == 0, messages(res, "error")
+
+
+def test_bundle_mismatch_is_an_error(stubbed):
+    res = compat.Result("static")
+    compat.check_bundle_matches_config(CFG, CONSISTENT_BUNDLE, res)
+    errors = messages(res, "error")
+    assert any(e.startswith("steampipe:") and "v2.1.0" in e for e in errors)
+    assert any(e.startswith("plugin aws:") and "1.23.0" in e for e in errors)
+    assert any(e.startswith("plugin azuread:") and "nothing" in e for e in errors)  # CFG doesn't pin azuread
+
+
+def test_mod_missing_from_bundle_is_an_error():
+    res = compat.Result("static")
+    bundle = dict(CONSISTENT_BUNDLE, mods={})
+    compat.check_bundle_matches_config(CFG, bundle, res)
+    assert any("not in bundle.json" in e for e in messages(res, "error"))
+
+
+def test_repo_bundle_matches_repo_config():
+    import json
+    cfg = json.loads(compat.DEFAULT_CONFIG.read_text(encoding="utf-8"))
+    bundle = compat.load_bundle(compat.BUNDLE_REPO_FILE)
+    assert bundle, "discovery_runner/bundle.json is missing"
+    res = compat.Result("static")
+    compat.check_bundle_matches_config(cfg, bundle, res)
     assert res.errors == 0, messages(res, "error")
 
 

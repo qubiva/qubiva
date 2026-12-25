@@ -172,6 +172,37 @@ def pins(cfg: dict) -> dict:
     return cfg.get("query_engine_versions") or {}
 
 
+# What the runner image installs at build time (the source of truth for a release).
+BUNDLE_REPO_FILE = REPO / "discovery_runner" / "bundle.json"
+BUNDLE_IMAGE_FILE = Path("/home/runner/bundle.json")
+
+
+def load_bundle(path: Path = BUNDLE_REPO_FILE) -> Optional[dict]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def check_bundle_matches_config(cfg: dict, bundle: dict, res: "Result") -> None:
+    """The app config and the image must name the same versions."""
+    p = pins(cfg)
+    for name, cfg_key in (("steampipe", "query_engine_version"), ("powerpipe", "compliance_engine_version")):
+        if vnorm(str(p.get(cfg_key) or "")) != vnorm(str(bundle.get(name) or "")):
+            res.add("error", "bundle", "-", name,
+                    f"app config says {p.get(cfg_key)}, discovery_runner/bundle.json says {bundle.get(name)}")
+    cfg_plugins = {k: str(v) for k, v in (p.get("plugin_versions") or {}).items()}
+    for plugin, ver in (bundle.get("plugins") or {}).items():
+        if cfg_plugins.get(plugin, "").lstrip("v") != str(ver).lstrip("v"):
+            res.add("error", "bundle", "-", f"plugin {plugin}",
+                    f"app config says {cfg_plugins.get(plugin, 'nothing')}, bundle.json says {ver}")
+    baked_mods = bundle.get("mods") or {}
+    for platform, key, mod in configured_mods(cfg):
+        url = mod["github_url"].replace("https://", "").strip("/")
+        if url not in baked_mods:
+            res.add("error", "bundle", platform, key, f"{url} is configured but not in bundle.json (not in the image)")
+        elif vnorm(str(mod.get("version") or "")) != vnorm(str(baked_mods[url])):
+            res.add("error", "bundle", platform, key,
+                    f"app config says {mod.get('version')}, bundle.json says {baked_mods[url]}")
+
+
 # ─── static ──────────────────────────────────────────────────────────────────
 
 
@@ -181,6 +212,12 @@ def run_static(cfg: dict, upstream: bool) -> Result:
     plugin_pins = {k: str(v) for k, v in (p.get("plugin_versions") or {}).items()}
     res.versions = {"steampipe": str(p.get("query_engine_version")), "powerpipe": str(p.get("compliance_engine_version")),
                     **{f"plugin:{k}": v for k, v in plugin_pins.items()}}
+
+    bundle = load_bundle()
+    if bundle is None:
+        res.add("error", "bundle", "-", "bundle.json", "discovery_runner/bundle.json is missing")
+    else:
+        check_bundle_matches_config(cfg, bundle, res)
 
     for name, ver in (("steampipe", p.get("query_engine_version")), ("powerpipe", p.get("compliance_engine_version"))):
         if not ver or str(ver) == "latest":
@@ -364,14 +401,22 @@ def sh(cmd: List[str], env: Optional[dict] = None, timeout: int = 1800, cwd: Opt
 class Engines:
     """Installs and drives Steampipe + Powerpipe in $HOME (inside the runner image)."""
 
-    def __init__(self, steampipe: str, powerpipe: str):
+    def __init__(self, steampipe: str, powerpipe: str, bundle: Optional[dict] = None):
+        """With `bundle` (the image's bundle.json), use what the runner image installed
+        at build time — exactly what jobs run — instead of downloading anything."""
         self.home = Path(os.environ.get("HOME", "/home/runner"))
+        self.bundle = bundle
         self.bin = self.home / "bin"
         self.bin.mkdir(parents=True, exist_ok=True)
-        self.sp = str(self.bin / "steampipe")
-        self.pp = str(self.bin / "powerpipe")
         self.steampipe_version = steampipe
         self.powerpipe_version = powerpipe
+        if bundle:
+            self.sp, self.pp = str(self.bin / "sp"), str(self.bin / "pp")
+            self.install_dir = self.home
+        else:
+            self.sp, self.pp = str(self.bin / "steampipe"), str(self.bin / "powerpipe")
+            self.install_dir = self.home / ".steampipe"
+        self.mods_workspace = self.home / "mods" if bundle else None
         self.env = {
             "STEAMPIPE_UPDATE_CHECK": "false",
             "STEAMPIPE_TELEMETRY": "none",
@@ -379,7 +424,7 @@ class Engines:
             "POWERPIPE_TELEMETRY": "none",
             "STEAMPIPE_DATABASE_PASSWORD": DB_PASSWORD,
             "POWERPIPE_DATABASE": f"postgres://steampipe:{DB_PASSWORD}@127.0.0.1:9193/steampipe",
-            "STEAMPIPE_INSTALL_DIR": str(self.home / ".steampipe"),
+            "STEAMPIPE_INSTALL_DIR": str(self.install_dir),
         }
 
     def _download(self, url: str, member: str, dest: str) -> None:
@@ -391,16 +436,26 @@ class Engines:
         os.chmod(dest, 0o755)
 
     def install(self) -> None:
+        if self.bundle:
+            for b in (self.sp, self.pp):
+                if not os.access(b, os.X_OK):
+                    raise RuntimeError(f"{b} is not in the image")
+            return
         sv, pv = vnorm(self.steampipe_version), vnorm(self.powerpipe_version)
         self._download(f"https://github.com/turbot/steampipe/releases/download/{sv}/steampipe_linux_amd64.tar.gz", "steampipe", self.sp)
         self._download(f"https://github.com/turbot/powerpipe/releases/download/{pv}/powerpipe.linux.amd64.tar.gz", "powerpipe", self.pp)
 
     def install_plugin(self, plugin: str, version: Optional[str]) -> Optional[str]:
         ref = f"{plugin}@{version.lstrip('v')}" if version else plugin
-        out = sh([self.sp, "plugin", "install", ref], env=self.env, timeout=900)
-        if out.returncode != 0:
-            return (out.stderr or out.stdout).strip()[-500:]
-        cfgdir = self.home / ".steampipe" / "config"
+        if self.bundle:
+            baked = self.install_dir / "plugins" / "hub.steampipe.io" / "plugins" / "turbot" / ref
+            if not baked.is_dir():
+                return f"{ref} is not in the image"
+        else:
+            out = sh([self.sp, "plugin", "install", ref], env=self.env, timeout=900)
+            if out.returncode != 0:
+                return (out.stderr or out.stdout).strip()[-500:]
+        cfgdir = self.install_dir / "config"
         cfgdir.mkdir(parents=True, exist_ok=True)
         conn = FAKE_CONNECTIONS[plugin]
         if version:  # a version-pinned install is only usable as plugin = "<name>@<version>"
@@ -536,19 +591,26 @@ def run_benchmarks(eng: Engines, res: Result, platform: str, mod: dict, version:
     ids = [b["id"] for b in mod.get("benchmarks") or [] if b.get("id")]
     if not ids:
         return
-    work = Path(tempfile.mkdtemp(prefix=f"pp-{name}-"))
-    sh([eng.pp, "mod", "init"], env=eng.env, cwd=str(work))
-    ref = f"github.com/{repo}@{version}" if version else f"github.com/{repo}"
-    out = sh([eng.pp, "mod", "install", ref], env=eng.env, cwd=str(work), timeout=900)
-    if out.returncode != 0:
-        res.add("error", "benchmarks", platform, name, f"mod install failed: {(out.stderr or out.stdout).strip()[-400:]}")
-        return
+    baked = (eng.bundle or {}).get("mods", {}).get(f"github.com/{repo}")
+    if eng.mods_workspace and baked:
+        # Jobs run auto benchmarks from the image's mods workspace; test exactly that.
+        work = eng.mods_workspace
+        if version and vnorm(version) != vnorm(baked):
+            res.add("error", "bundle", platform, name, f"config wants {version}, the image has {baked}")
+    else:
+        work = Path(tempfile.mkdtemp(prefix=f"pp-{name}-"))
+        sh([eng.pp, "mod", "init"], env=eng.env, cwd=str(work))
+        ref = f"github.com/{repo}@{version}" if version else f"github.com/{repo}"
+        out = sh([eng.pp, "mod", "install", ref], env=eng.env, cwd=str(work), timeout=900)
+        if out.returncode != 0:
+            res.add("error", "benchmarks", platform, name, f"mod install failed: {(out.stderr or out.stdout).strip()[-400:]}")
+            return
 
     # Existing benchmarks only (missing IDs are reported by the static check).
     listing = sh([eng.pp, "benchmark", "list", "--output", "json"], env=eng.env, cwd=str(work), timeout=600)
     known = set(re.findall(rf"{re.escape(name)}\.benchmark\.([A-Za-z0-9_]+)", listing.stdout))
     run_ids = [i for i in ids if i in known] if known else ids
-    export = work / "results.json"
+    export = Path(tempfile.mkdtemp(prefix=f"pp-{name}-out-")) / "results.json"
     targets = [f"{name}.benchmark.{i}" for i in run_ids]
     out = sh([eng.pp, "benchmark", "run", *targets, "--output", "none", "--export", str(export), "--max-parallel", "20",
               "--timing=false", "--progress=false"], env=eng.env, cwd=str(work), timeout=5400)
@@ -589,7 +651,13 @@ def run_runtime(cfg: dict, platforms: List[str], canary: bool) -> Result:
     powerpipe_v = latest_stable_tag("turbot/powerpipe") if canary else str(p.get("compliance_engine_version"))
     res.versions = {"steampipe": steampipe_v or "?", "powerpipe": powerpipe_v or "?"}
 
-    eng = Engines(steampipe_v or "", powerpipe_v or "")
+    # Pinned runs inside the runner image test what the image ships (bundle.json).
+    image_bundle = None if canary else load_bundle(BUNDLE_IMAGE_FILE)
+    if image_bundle:
+        steampipe_v, powerpipe_v = image_bundle.get("steampipe"), image_bundle.get("powerpipe")
+        plugin_pins = {k: str(v) for k, v in (image_bundle.get("plugins") or {}).items()}
+        res.versions = {"steampipe": steampipe_v, "powerpipe": powerpipe_v, "source": "runner image"}
+    eng = Engines(steampipe_v or "", powerpipe_v or "", bundle=image_bundle)
     try:
         eng.install()
     except Exception as e:  # noqa: BLE001

@@ -38,12 +38,17 @@ if [[ "$POOL_MODE" == "true" ]]; then
         echo "Query engine binary already present"
     fi
 
-    # Pre-install all cloud plugins (aws, gcp, azure, azuread)
-    echo "Pre-installing cloud plugins..."
-    for plugin in aws gcp azure; do
-        sp plugin install "$plugin" --progress 2>/dev/null || echo "Warning: Failed to install $plugin plugin"
-    done
-    sp plugin install azuread --progress 2>/dev/null || echo "Warning: Failed to install azuread plugin"
+    # Pre-install all cloud plugins (aws, gcp, azure, azuread) — not needed when the
+    # image already contains them (bundle.json)
+    if [[ -f "$HOME/bundle.json" ]]; then
+        echo "Plugins are part of the image (bundle.json), skipping pre-install"
+    else
+        echo "Pre-installing cloud plugins..."
+        for plugin in aws gcp azure; do
+            sp plugin install "$plugin" --progress 2>/dev/null || echo "Warning: Failed to install $plugin plugin"
+        done
+        sp plugin install azuread --progress 2>/dev/null || echo "Warning: Failed to install azuread plugin"
+    fi
 
     # Remove default .spc files (will be created per-job with actual credentials).
     # The query engine reads $STEAMPIPE_INSTALL_DIR/config.
@@ -114,6 +119,25 @@ MOD_TYPE="${MOD_TYPE}"
 BENCHMARK_ID="${BENCHMARK_ID}"
 MOD_GITHUB_URL="${MOD_GITHUB_URL}"
 MOD_NAME="${MOD_NAME}"
+# Images built with bundle.json contain fixed engine/plugin/mod versions for this
+# release; those are always used. A different version requested by the app (e.g. a
+# leftover config setting) is ignored with a warning.
+BUNDLE_FILE="/home/runner/bundle.json"
+bundle_get() { [[ -f "$BUNDLE_FILE" ]] && jq -r "$1 // empty" "$BUNDLE_FILE"; }
+if [[ -f "$BUNDLE_FILE" ]]; then
+    _cloud="$(echo "${CLOUD_PLATFORM}" | tr '[:upper:]' '[:lower:]')"
+    _baked_plugin="$(bundle_get ".plugins[\"$_cloud\"]")"
+    for _pair in "QUERY_ENGINE_VERSION:$(bundle_get .steampipe)" \
+                 "COMPLIANCE_ENGINE_VERSION:$(bundle_get .powerpipe)" \
+                 "PLUGIN_VERSION:$_baked_plugin"; do
+        _var="${_pair%%:*}"; _baked="${_pair#*:}"; _asked="${!_var}"
+        if [[ -n "$_baked" && "$_asked" != "latest" && "${_asked#v}" != "${_baked#v}" ]]; then
+            echo "WARNING: $_var=$_asked requested, but this release ships $_baked; using $_baked"
+        fi
+    done
+    [[ -n "$_baked_plugin" ]] && PLUGIN_VERSION="$_baked_plugin"
+fi
+
 # Note: DISCOVERY_QUERY and COST_QUERY are fetched via HTTP API in run_discovery_mode()
 # to avoid environment variable size limits
 
@@ -296,6 +320,14 @@ handle_error() {
     exit 1
 }
 
+# True when a plugin at this exact version was installed into the image at build time
+plugin_in_image() {
+    local plugin="$1" version="$2"
+    [[ -f "$BUNDLE_FILE" && -n "$version" && "$version" != "latest" ]] || return 1
+    [[ "$(bundle_get ".plugins[\"$plugin\"]")" == "${version#v}" ]] || return 1
+    [[ -d "${STEAMPIPE_INSTALL_DIR:-$HOME/.steampipe}/plugins/hub.steampipe.io/plugins/turbot/${plugin}@${version#v}" ]]
+}
+
 setup_query_engine() {
     mkdir -p "$HOME/bin"
 
@@ -347,9 +379,18 @@ setup_query_engine() {
         export AZURE_TENANT_ID="$ARM_TENANT_ID"
     fi
 
-    # Install plugin
-    echo "Installing and updating query engine plugin for $CLOUD_PLATFORM..."
-    if [[ "$PLUGIN_VERSION" == "latest" ]]; then
+    # The azuread connection names the image's version when there is one
+    AZUREAD_REF="azuread"
+    local baked_azuread
+    baked_azuread="$(bundle_get '.plugins.azuread')"
+    [[ -n "$baked_azuread" ]] && AZUREAD_REF="azuread@${baked_azuread#v}"
+
+    # Install plugin (skipped when the image already contains it)
+    if plugin_in_image "$CLOUD_PLATFORM" "$PLUGIN_VERSION" \
+       && { [[ "$CLOUD_PLATFORM" != "azure" ]] || plugin_in_image azuread "$baked_azuread"; }; then
+        echo "Query engine plugin $plugin_ref is part of the image, skipping install"
+    elif [[ "$PLUGIN_VERSION" == "latest" ]]; then
+        echo "Installing and updating query engine plugin for $CLOUD_PLATFORM..."
         sp plugin install "$CLOUD_PLATFORM" --progress &> /tmp/plugin_error
         local install_exit=$?
         if [[ $install_exit -ne 0 ]]; then
@@ -376,6 +417,7 @@ setup_query_engine() {
             fi
         fi
     else
+        echo "Installing query engine plugin $plugin_ref..."
         sp plugin install "$plugin_ref" --progress &> /tmp/plugin_error
         local install_exit=$?
         if [[ $install_exit -ne 0 ]]; then
@@ -422,7 +464,7 @@ write_connection_config() {
         echo "Creating Azure plugin configuration..."
         printf 'connection "azure" {\n    plugin = "%s"\n}\n' "$plugin_ref" > "$config_dir/azure.spc" \
             || handle_error "Failed to create Azure plugin configuration file"
-        printf 'connection "azuread" {\n    plugin = "azuread"\n}\n' > "$config_dir/azuread.spc" \
+        printf 'connection "azuread" {\n    plugin = "%s"\n}\n' "${AZUREAD_REF:-azuread}" > "$config_dir/azuread.spc" \
             || handle_error "Failed to create Azure AD plugin configuration file"
     elif [[ "$CLOUD_PLATFORM" == "gcp" ]]; then
         echo "Creating GCP plugin configuration..."
@@ -590,28 +632,40 @@ run_auto_benchmark() {
     timestamp=$(date +%H%M%S)
     local benchmark_output="${OUTPUT_DIR}/benchmark_${BENCHMARK_ID}_${timestamp}.csv"
     
-    if ! mkdir -p dashboards; then
-        handle_error "Failed to create dashboards directory"
-    fi
-    
-    cd dashboards || handle_error "Failed to navigate to dashboards directory"
-    
-    pp mod init 2> /tmp/mod_error
-    local init_exit=$?
-    if [[ $init_exit -ne 0 ]]; then
-        local error_msg
-        error_msg=$(cat /tmp/mod_error)
-        handle_error "Failed to initialize compliance mod (exit code: $init_exit, error: $error_msg)"
-    fi
+    # Mods in bundle.json are installed in the image's mods workspace; run from there.
+    local mod_repo="${MOD_GITHUB_URL%@*}"
+    local baked_mod
+    baked_mod="$(bundle_get ".mods[\"$mod_repo\"]")"
+    if [[ -n "$baked_mod" && -f "$HOME/mods/mod.pp" ]]; then
+        if [[ "$MOD_GITHUB_URL" == *@* && "${MOD_GITHUB_URL##*@}" != "$baked_mod" ]]; then
+            echo "WARNING: mod $MOD_GITHUB_URL requested, but this release ships $mod_repo@$baked_mod; using $baked_mod"
+        fi
+        echo "Using mod $mod_repo@$baked_mod from the image"
+        cd "$HOME/mods" || handle_error "Failed to navigate to the mods workspace"
+    else
+        if ! mkdir -p dashboards; then
+            handle_error "Failed to create dashboards directory"
+        fi
 
-    # Install mod from provided GitHub URL
-    echo "Installing mod from: $MOD_GITHUB_URL"
-    pp mod install "$MOD_GITHUB_URL" 2> /tmp/mod_error
-    local mod_install_exit=$?
-    if [[ $mod_install_exit -ne 0 ]]; then
-        local error_msg
-        error_msg=$(cat /tmp/mod_error)
-        handle_error "Failed to install mod from $MOD_GITHUB_URL (exit code: $mod_install_exit, error: $error_msg)"
+        cd dashboards || handle_error "Failed to navigate to dashboards directory"
+
+        pp mod init 2> /tmp/mod_error
+        local init_exit=$?
+        if [[ $init_exit -ne 0 ]]; then
+            local error_msg
+            error_msg=$(cat /tmp/mod_error)
+            handle_error "Failed to initialize compliance mod (exit code: $init_exit, error: $error_msg)"
+        fi
+
+        # Install mod from provided GitHub URL
+        echo "Installing mod from: $MOD_GITHUB_URL"
+        pp mod install "$MOD_GITHUB_URL" 2> /tmp/mod_error
+        local mod_install_exit=$?
+        if [[ $mod_install_exit -ne 0 ]]; then
+            local error_msg
+            error_msg=$(cat /tmp/mod_error)
+            handle_error "Failed to install mod from $MOD_GITHUB_URL (exit code: $mod_install_exit, error: $error_msg)"
+        fi
     fi
 
     # Run the specific benchmark with JSON output

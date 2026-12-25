@@ -64,6 +64,8 @@ WORKDIR /home/runner
 # Set environment variables - IMPORTANT: Point to home directory
 ENV STEAMPIPE_UPDATE_CHECK=false \
     STEAMPIPE_TELEMETRY=none \
+    POWERPIPE_UPDATE_CHECK=false \
+    POWERPIPE_TELEMETRY=none \
     HOME="/home/runner" \
     STEAMPIPE_INSTALL_DIR="/home/runner" \
     STEAMPIPE_HOME="/home/runner/.steampipe" \
@@ -73,6 +75,25 @@ ENV STEAMPIPE_UPDATE_CHECK=false \
 RUN mkdir -p /home/runner/output && \
     mkdir -p /home/runner/bin && \
     mkdir -p /home/runner/.steampipe
+
+# Engines, plugins and mods at the versions in bundle.json, installed at build time so
+# jobs don't download anything (official release tarballs, no install scripts).
+COPY --chown=runner:runner bundle.json /home/runner/bundle.json
+RUN set -e; B=/home/runner/bundle.json; \
+    curl -fsSL "https://github.com/turbot/steampipe/releases/download/$(jq -r .steampipe $B)/steampipe_linux_amd64.tar.gz" \
+      | tar -xz -C /home/runner/bin && mv /home/runner/bin/steampipe /home/runner/bin/sp; \
+    curl -fsSL "https://github.com/turbot/powerpipe/releases/download/$(jq -r .powerpipe $B)/powerpipe.linux.amd64.tar.gz" \
+      | tar -xz -C /home/runner/bin && mv /home/runner/bin/powerpipe /home/runner/bin/pp; \
+    sp --version; pp --version
+# Plugins; the first service start also downloads and initialises the embedded database.
+# Default connection files written by the install are removed: jobs write their own.
+RUN set -e; \
+    sp plugin install $(jq -r '.plugins | to_entries[] | "\(.key)@\(.value)"' /home/runner/bundle.json); \
+    sp service start && sp service stop --force; \
+    rm -f /home/runner/config/*.spc
+# Mods, in one workspace that auto benchmarks run from
+RUN set -e; mkdir -p /home/runner/mods && cd /home/runner/mods && pp mod init; \
+    pp mod install $(jq -r '.mods | to_entries[] | "\(.key)@\(.value)"' /home/runner/bundle.json)
 
 # Copy runner script
 COPY --chown=runner:runner runner.sh run_discovery.py /home/runner/
