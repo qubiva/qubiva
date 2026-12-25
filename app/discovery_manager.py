@@ -9,6 +9,8 @@ from datetime import datetime
 import logging
 import os
 
+from app import discovery_query
+
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
 
@@ -144,7 +146,31 @@ class DiscoveryManager:
         because some tables (e.g., aws_ecs_task) don't have a 'title' column.
         - Filter out NULL/empty resource_id at the end.
         """
+        resource_types = await self.resolve_resource_types(cloud_platform, project_name, account_id)
 
+        # SQL lives in app/discovery_query.py so the compatibility check runs the same queries.
+        full_query = discovery_query.build_discovery_query(cloud_platform, list(resource_types))
+        logger.debug(f"Built discovery query for {cloud_platform} with {len(resource_types)} resource types")
+        return full_query
+
+    async def build_table_queries(
+        self,
+        cloud_platform: str,
+        project_name: str = None,
+        account_id: str = None
+    ) -> list:
+        """One query per resource type, so the runner can run them separately
+        and a single failing type does not fail the whole discovery."""
+        resource_types = await self.resolve_resource_types(cloud_platform, project_name, account_id)
+        return discovery_query.build_table_queries(cloud_platform, list(resource_types))
+
+    async def resolve_resource_types(
+        self,
+        cloud_platform: str,
+        project_name: str = None,
+        account_id: str = None
+    ) -> list:
+        """Selected resource types for the account, or all available ones when no account is given."""
         if project_name and account_id:
             resource_types = await self.get_selected_resource_types(
                 project_name, cloud_platform, account_id
@@ -154,149 +180,32 @@ class DiscoveryManager:
                     "No resource types configured for discovery. "
                     "Please configure resource types before running discovery."
                 )
+            # Saved selections can include types a later release no longer offers
+            # (removed from the plugin, or not listable); skip those.
+            available = self.get_available_resource_types(cloud_platform)
+            dropped = [rt for rt in resource_types if rt not in available]
+            if dropped:
+                logger.warning(
+                    f"Skipping {len(dropped)} saved resource types no longer offered for "
+                    f"{cloud_platform}: {', '.join(dropped)}"
+                )
+                resource_types = [rt for rt in resource_types if rt in available]
+                if not resource_types:
+                    raise ValueError(
+                        "None of the selected resource types are available in this version. "
+                        "Please update the resource type selection before running discovery."
+                    )
         else:
             available = self.get_available_resource_types(cloud_platform)
             resource_types = list(available.keys())
 
         if not resource_types:
             raise ValueError(f"No resource types available for platform: {cloud_platform}")
-
-        cloud = cloud_platform.lower()
-        if cloud == "aws":
-            def title_json_expr(rt): return (
-                f"COALESCE("
-                f"  to_jsonb({rt})->>'title',"
-                f"  to_jsonb({rt})->>'name',"
-                f"  to_jsonb({rt})->>'arn',"
-                f"  to_jsonb({rt})->>'id'"
-                f")"
-            )
-
-            def region_expr(rt): return (
-                f"COALESCE(to_jsonb({rt})->>'region', 'global') AS region"
-            )
-
-            def tags_expr(rt): return f"COALESCE(to_jsonb({rt})->>'tags', '{{}}')"
-
-            def acct_expr(rt): return (
-                f"COALESCE(to_jsonb({rt})->>'account_id', '') AS account_id"
-            )
-        elif cloud == "azure":
-            def title_json_expr(rt): return (
-                f"COALESCE("
-                f"  to_jsonb({rt})->>'title',"
-                f"  to_jsonb({rt})->>'name',"
-                f"  to_jsonb({rt})->>'id'"
-                f")"
-            )
-
-            def region_expr(rt): return (
-                f"COALESCE(to_jsonb({rt})->>'region',"
-                f" to_jsonb({rt})->>'location', 'global') AS region"
-            )
-
-            def tags_expr(rt): return f"COALESCE(to_jsonb({rt})->>'tags', '{{}}')"
-
-            def acct_expr(rt): return (
-                f"COALESCE(to_jsonb({rt})->>'subscription_id', '') AS account_id"
-            )
-        elif cloud == "gcp":
-            def title_json_expr(rt): return (
-                f"COALESCE("
-                f"  to_jsonb({rt})->>'title',"
-                f"  to_jsonb({rt})->>'name',"
-                f"  to_jsonb({rt})->>'id'"
-                f")"
-            )
-
-            def region_expr(rt): return (
-                f"COALESCE(to_jsonb({rt})->>'location',"
-                f" to_jsonb({rt})->>'region', 'global') AS region"
-            )
-
-            # GCP uses 'labels' for resource metadata; fall back to 'tags' then empty
-            def tags_expr(rt): return (
-                f"COALESCE(to_jsonb({rt})->>'labels', to_jsonb({rt})->>'tags', '{{}}')"
-            )
-
-            def acct_expr(rt): return (
-                f"COALESCE(to_jsonb({rt})->>'project', '') AS account_id"
-            )
-        else:
-            raise ValueError(f"Unsupported cloud platform: {cloud_platform}")
-
-        union_parts = []
-        for rt in resource_types:
-            select_query = f"""
-            (
-            SELECT
-                '{rt}' AS resource_type,
-                {title_json_expr(rt)} AS resource_id,
-                {title_json_expr(rt)} AS resource_name,
-                {region_expr(rt)},
-                {tags_expr(rt)} AS tags,
-                {acct_expr(rt)}
-            FROM {rt}
-            )
-            """.strip()
-
-            union_parts.append(select_query)
-
-        full_query = (
-            "SELECT resource_type, resource_id, resource_name, region, tags, account_id\n"
-            "FROM (\n  " + "\n  UNION ALL\n  ".join(union_parts) + "\n) q\n"
-            "WHERE resource_id IS NOT NULL AND resource_id <> ''"
-        )
-
-        logger.debug(f"Built discovery query for {cloud_platform} with {len(resource_types)} resource types")
-        return full_query
+        return list(resource_types)
 
     def build_cost_query(self, cloud_platform: str) -> str:
         """
         Build cost discovery query for a cloud platform.
         Returns SQL string directly (no JSON encoding needed).
         """
-        query = None
-
-        if cloud_platform.lower() == 'aws':
-            query = """
-            SELECT
-                service,
-                SUM(unblended_cost_amount) as total_cost,
-                period_start,
-                period_end
-            FROM aws_cost_by_service_monthly
-            WHERE period_start >= CURRENT_DATE - INTERVAL '30 days'
-            GROUP BY service, period_start, period_end
-            ORDER BY total_cost DESC
-            """
-
-        elif cloud_platform.lower() == 'azure':
-            query = """
-            SELECT
-                service_name as service,
-                SUM(cost) as total_cost,
-                usage_start as period_start,
-                usage_end as period_end
-            FROM azure_consumption_usage
-            WHERE usage_start >= CURRENT_DATE - INTERVAL '30 days'
-            GROUP BY service_name, usage_start, usage_end
-            ORDER BY total_cost DESC
-            """
-
-        elif cloud_platform.lower() == 'gcp':
-            query = """
-            SELECT
-                service_description as service,
-                SUM(cost) as total_cost,
-                usage_start_time as period_start,
-                usage_end_time as period_end
-            FROM gcp_billing_budget
-            WHERE usage_start_time >= CURRENT_TIMESTAMP - INTERVAL '30 days'
-            GROUP BY service_description, usage_start_time, usage_end_time
-            ORDER BY total_cost DESC
-            """
-        else:
-            raise ValueError(f"Cost query not supported for: {cloud_platform}")
-
-        return query
+        return discovery_query.build_cost_query(cloud_platform)

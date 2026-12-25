@@ -229,6 +229,9 @@ fetch_discovery_config() {
             # Parse the response to extract discovery_query and cost_query
             DISCOVERY_QUERY=$(echo "$body" | jq -r '.discovery_config.discovery_query // empty')
             COST_QUERY=$(echo "$body" | jq -r '.discovery_config.cost_query // empty')
+            # Newer app versions also send one query per resource type (run separately).
+            DISCOVERY_QUERIES_FILE="/tmp/discovery_queries_$$.json"
+            echo "$body" | jq -c '.discovery_config.discovery_queries // []' > "$DISCOVERY_QUERIES_FILE"
 
             if [[ -n "$DISCOVERY_QUERY" ]] && [[ -n "$COST_QUERY" ]]; then
                 echo "Successfully fetched discovery configuration"
@@ -327,6 +330,13 @@ setup_query_engine() {
         rm -f steampipe.tar.gz
     fi
 
+    # A version-pinned plugin is only usable when the connection names that version
+    # (plugin = "aws@1.38.2"); plain "aws" refers to the latest install only.
+    local plugin_ref="$CLOUD_PLATFORM"
+    if [[ "$PLUGIN_VERSION" != "latest" ]]; then
+        plugin_ref="$CLOUD_PLATFORM@${PLUGIN_VERSION#v}"
+    fi
+
     # Create plugin configuration
     if [[ "$CLOUD_PLATFORM" == "aws" ]]; then
         echo "Creating AWS plugin configuration..."
@@ -336,7 +346,7 @@ setup_query_engine() {
         
         cat > "$STEAMPIPE_HOME/config/aws.spc" << EOF
 connection "aws" {
-    plugin = "aws"
+    plugin = "$plugin_ref"
     regions = ["$AWS_REGION"]
 }
 EOF
@@ -351,7 +361,7 @@ EOF
         fi
         cat > "$STEAMPIPE_HOME/config/azure.spc" << EOF
 connection "azure" {
-    plugin = "azure"
+    plugin = "$plugin_ref"
 }
 EOF
         export AZURE_SUBSCRIPTION_ID="$CLOUD_ACCOUNT_ID"
@@ -370,7 +380,7 @@ EOF
         
         cat > ~/.steampipe/config/gcp.spc << EOF
 connection "gcp" {
-    plugin = "gcp"
+    plugin = "$plugin_ref"
     project = "$CLOUD_ACCOUNT_ID"
     credentials = "$GOOGLE_CREDENTIALS_FILE"
 }
@@ -410,7 +420,7 @@ EOF
             fi
         fi
     else
-        sp plugin install "$CLOUD_PLATFORM@$PLUGIN_VERSION" --progress &> /tmp/plugin_error
+        sp plugin install "$plugin_ref" --progress &> /tmp/plugin_error
         local install_exit=$?
         if [[ $install_exit -ne 0 ]]; then
             local error_msg
@@ -751,22 +761,35 @@ run_discovery_mode() {
     local timestamp
     timestamp=$(date +%Y%m%d_%H%M%S)
     
-    # Run resource discovery query
-    echo "Running resource discovery query..."
     local resources_file="${OUTPUT_DIR}/resources_${timestamp}.json"
-    local discovery_sql_file="/tmp/discovery_query_$$.sql"
-    printf '%s' "$DISCOVERY_QUERY" > "$discovery_sql_file"
-    sp query "$discovery_sql_file" --output json > "$resources_file" 2> /tmp/discovery_error
-    local discovery_exit=$?
-    rm -f "$discovery_sql_file"
+    if [[ -s "$DISCOVERY_QUERIES_FILE" ]] && [[ "$(jq 'length' "$DISCOVERY_QUERIES_FILE")" -gt 0 ]]; then
+        # One query per resource type: a failing type is recorded, not fatal.
+        echo "Running resource discovery ($(jq 'length' "$DISCOVERY_QUERIES_FILE") resource types, one query each)..."
+        python3 "$HOME/run_discovery.py" "$DISCOVERY_QUERIES_FILE" "$resources_file" 2> /tmp/discovery_error
+        local discovery_exit=$?
+        if [[ $discovery_exit -ne 0 ]]; then
+            local error_msg
+            error_msg=$(tail -c 2000 /tmp/discovery_error)
+            handle_error "Resource discovery failed for every resource type (exit code: $discovery_exit, error: $error_msg)"
+        fi
+    else
+        # Older app versions: a single combined query.
+        echo "Running resource discovery query..."
+        local discovery_sql_file="/tmp/discovery_query_$$.sql"
+        printf '%s' "$DISCOVERY_QUERY" > "$discovery_sql_file"
+        sp query "$discovery_sql_file" --output json > "$resources_file" 2> /tmp/discovery_error
+        local discovery_exit=$?
+        rm -f "$discovery_sql_file"
 
-    if [[ $discovery_exit -ne 0 ]]; then
-        local error_msg
-        error_msg=$(cat /tmp/discovery_error)
-        handle_error "Resource discovery query failed (exit code: $discovery_exit, error: $error_msg)"
+        if [[ $discovery_exit -ne 0 ]]; then
+            local error_msg
+            error_msg=$(cat /tmp/discovery_error)
+            handle_error "Resource discovery query failed (exit code: $discovery_exit, error: $error_msg)"
+        fi
     fi
+    rm -f "$DISCOVERY_QUERIES_FILE"
 
-    # Run cost discovery query
+    # Run cost discovery query — cost data is optional: a failure is recorded, not fatal.
     echo "Running cost discovery query..."
     local costs_file="${OUTPUT_DIR}/costs_${timestamp}.json"
     local cost_sql_file="/tmp/cost_query_$$.sql"
@@ -777,8 +800,9 @@ run_discovery_mode() {
 
     if [[ $cost_exit -ne 0 ]]; then
         local error_msg
-        error_msg=$(cat /tmp/cost_error)
-        handle_error "Cost discovery query failed (exit code: $cost_exit, error: $error_msg)"
+        error_msg=$(tail -c 1000 /tmp/cost_error)
+        echo "WARNING: cost discovery query failed (exit code: $cost_exit): $error_msg"
+        jq -n --arg e "$error_msg" '{columns: [], rows: [], error: $e}' > "$costs_file"
     fi
     
     # Combine results into single discovery file

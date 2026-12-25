@@ -48,6 +48,9 @@ RUN curl -sLS https://packages.cloud.google.com/apt/doc/apt-key.gpg | \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
+# Postgres driver for run_discovery.py (per-resource-type discovery)
+RUN pip3 install --no-cache-dir --break-system-packages 'psycopg[binary]==3.2.10'
+
 # Create runner user and set up directories with correct permissions
 # /home/steampipe is created so the powerpipe install script can write to it
 RUN useradd -m -s /bin/bash runner && \
@@ -72,7 +75,7 @@ RUN mkdir -p /home/runner/output && \
     mkdir -p /home/runner/.steampipe
 
 # Copy runner script
-COPY --chown=runner:runner runner.sh /home/runner/runner.sh
+COPY --chown=runner:runner runner.sh run_discovery.py /home/runner/
 RUN chmod +x /home/runner/runner.sh
 
 # Expose query engine ports and add shared memory size

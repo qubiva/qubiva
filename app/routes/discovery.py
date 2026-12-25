@@ -242,15 +242,24 @@ async def execute_cloud_query(
 
             mod_config = mods_config[cloud_platform_lower][payload.mod_type]
 
-            # Validate benchmark_id exists in the config
+            # Validate benchmark_id exists in the config. Renamed benchmarks keep their
+            # old IDs as "aliases" so saved requests and scripts keep working.
             valid_benchmark_ids = [b['id'] for b in mod_config['benchmarks']]
+            for b in mod_config['benchmarks']:
+                if payload.benchmark_id in (b.get('aliases') or []):
+                    logger.info(f"Benchmark '{payload.benchmark_id}' was renamed; using '{b['id']}'")
+                    payload.benchmark_id = b['id']
+                    break
             if payload.benchmark_id not in valid_benchmark_ids:
                 error_msg = f"Invalid benchmark_id '{payload.benchmark_id}'. Available: {', '.join(valid_benchmark_ids)}"
                 await tracker.update_error_details(request_id, error_msg)
                 await tracker.update_request_state(request_id, "failed")
                 raise HTTPException(status_code=400, detail=error_msg)
 
+            # Pinned mods install as "<url>@<version>" so every run uses the tested version.
             mod_github_url = mod_config['github_url']
+            if mod_config.get('version'):
+                mod_github_url = f"{mod_github_url}@{mod_config['version']}"
             mod_name = mod_config['mod_name']
 
         elif payload.git_repo:
@@ -569,6 +578,11 @@ async def trigger_discovery(
                 project_name,
                 account_id
             )
+            discovery_queries = await discovery_manager.build_table_queries(
+                cloud_platform,
+                project_name,
+                account_id
+            )
             cost_query = discovery_manager.build_cost_query(cloud_platform)
         except ValueError as e:
             error_msg = str(e)
@@ -579,6 +593,9 @@ async def trigger_discovery(
         # Store discovery config in database (avoids Fargate env var size limits)
         discovery_config = {
             "discovery_query": discovery_query,
+            # Per-resource-type queries; newer runners use these so one failing type
+            # doesn't fail the whole discovery. Older runners ignore them.
+            "discovery_queries": discovery_queries,
             "cost_query": cost_query
         }
 
