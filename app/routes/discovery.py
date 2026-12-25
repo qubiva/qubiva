@@ -445,14 +445,17 @@ async def get_discovery_config(
         # Get available types with descriptions
         available_types = discovery_manager.get_available_resource_types(cloud_platform)
 
-        # Build response with descriptions for selected types
+        # Build response with descriptions for selected types. Types this release no
+        # longer offers (removed from the plugin, or not resources) are left out; discovery
+        # skips them too, and the next save drops them from the stored selection.
         if selected_types:
             selected_with_descriptions = [
                 {
                     "table_name": table_name,
-                    "description": available_types.get(table_name, "Unknown")
+                    "description": available_types[table_name]
                 }
                 for table_name in selected_types
+                if table_name in available_types
             ]
         else:
             selected_with_descriptions = []

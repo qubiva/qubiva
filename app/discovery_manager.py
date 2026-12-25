@@ -6,6 +6,7 @@ handling cases where columns may not exist (e.g., aws_ecs_task has no 'title')
 
 from typing import Dict, List, Tuple, Optional
 from datetime import datetime
+import json
 import logging
 import os
 
@@ -30,22 +31,26 @@ class DiscoveryManager:
 
     # ==================== Resource Type Management ====================
 
+    _resource_types_cache: Dict[str, Dict[str, str]] = {}
+
     def get_available_resource_types(self, cloud_platform: str) -> Dict[str, str]:
         """
-        Get available resource types from config.
-        Returns dict of {table_name: description}
+        Resource types offered for discovery: {table_name: description}.
+
+        Generated from the query engine plugins in this release's runner image
+        (app/schemas/<platform>_resource_types.json, written by `compat.py resource-types`
+        at release), so new plugin tables appear without editing any list.
         """
-        resource_types = self.config_manager.get_config(
-            'compliance_mods',
-            cloud_platform.lower(),
-            'resource_types'
-        )
-
-        if not resource_types:
-            logger.warning(f"No resource types found in config for platform: {cloud_platform}")
-            return {}
-
-        return resource_types
+        platform = cloud_platform.lower()
+        if platform not in self._resource_types_cache:
+            path = os.path.join(os.path.dirname(__file__), "schemas", f"{platform}_resource_types.json")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    self._resource_types_cache[platform] = json.load(f).get("resource_types", {})
+            except FileNotFoundError:
+                logger.warning(f"No resource types file for platform: {cloud_platform} ({path})")
+                return {}
+        return self._resource_types_cache[platform]
 
     async def get_selected_resource_types(
         self,

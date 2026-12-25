@@ -282,7 +282,11 @@ def run_static(cfg: dict, upstream: bool) -> Result:
             res.add("info", "mods", platform, "public_access_risks", f"{repo} exists and fits this cloud")
 
     for platform in PLATFORMS:
-        types = ((cfg.get("compliance_mods") or {}).get(platform) or {}).get("resource_types") or {}
+        # Offered discovery resource types are generated (compat.py resource-types)
+        types = load_resource_types(platform)
+        if not types:
+            res.add("error", "discovery", platform, "resource types",
+                    f"{resource_type_file(platform).relative_to(REPO)} is missing or empty (run compat.py resource-types)")
         res.count("discovery", f"{platform}_resource_types", len(types))
         for table in types:
             if not table.startswith(f"{platform}_"):
@@ -690,17 +694,20 @@ def run_runtime(cfg: dict, platforms: List[str], canary: bool) -> Result:
             for extra in PLATFORM_PLUGINS[plat][1:]:
                 catalog_cols.update(eng.columns(extra))
 
-            # Discovery: every configured resource type, one query each, using the app's SQL.
-            types = list((mods_cfg.get("resource_types") or {}).keys())
+            # Discovery: every offered resource type, one query each, using the app's SQL.
+            # The offered list is generated from the plugins at release, so a type that no
+            # longer fits is a stale repo copy (refresh with `compat.py resource-types`).
+            stale = " (repo list is stale; releases regenerate it)"
+            types = list(load_resource_types(plat).keys())
             existing = [t for t in types if t in cols]
             for t in sorted(set(types) - set(cols)):
-                res.add("error", "discovery", plat, t, "resource type no longer exists in the plugin")
+                res.add("warn", "discovery", plat, t, "resource type no longer exists in the plugin" + stale)
             queries = [(t, f"SELECT * FROM {discovery_query.build_table_select(plat, t)} AS q LIMIT 1") for t in existing]
             for table, msg in eng.query_each(queries).items():
                 kind = classify(msg)
                 res.count("discovery", f"{plat}_{kind}")
                 if kind == "quals":
-                    res.add("error", "discovery", plat, table, f"can't be listed without required filters: {msg[:250]}")
+                    res.add("warn", "discovery", plat, table, f"can't be listed without required filters: {msg[:200]}" + stale)
                 elif kind == "schema":
                     res.add("error", "discovery", plat, table, f"query error: {msg[:250]}")
                 elif kind == "other":
@@ -819,6 +826,105 @@ def run_catalogs(cfg: dict, platforms: List[str], out_dir: Path) -> int:
     return 0
 
 
+# ─── resource types ──────────────────────────────────────────────────────────
+
+RESOURCE_TYPE_OVERRIDES = REPO / "compat" / "resource_types_overrides.json"
+
+
+def resource_type_file(plat: str, base: Path = SCHEMAS_DIR) -> Path:
+    return base / f"{plat}_resource_types.json"
+
+
+def load_resource_types(plat: str, base: Path = SCHEMAS_DIR) -> Dict[str, str]:
+    """Offered discovery resource types {table: description} from the generated file."""
+    path = resource_type_file(plat, base)
+    return json.loads(path.read_text(encoding="utf-8")).get("resource_types", {}) if path.exists() else {}
+
+
+def override_reason(table: str, overrides: dict) -> Optional[str]:
+    """Why a table is excluded by name (not a resource), or None."""
+    if table in (overrides.get("include") or {}):
+        return None
+    if table in (overrides.get("exclude") or {}):
+        return overrides["exclude"][table]
+    for rule in overrides.get("exclude_patterns") or []:
+        if re.search(rule["pattern"], table):
+            return rule["reason"]
+    return None
+
+
+def format_resource_types(plat: str, versions: Dict[str, str], offered: Dict[str, str], excluded: Dict[str, str]) -> str:
+    """Stable, diff-friendly JSON: one line per table, sorted."""
+    def block(name: str, items: Dict[str, str], last: bool) -> List[str]:
+        keys = sorted(items)
+        lines = [f'  "{name}": {{']
+        for i, k in enumerate(keys):
+            lines.append(f"    {json.dumps(k)}: {json.dumps(items[k], ensure_ascii=False)}" + ("," if i < len(keys) - 1 else ""))
+        lines.append("  }" + ("" if last else ","))
+        return lines
+    return "\n".join(["{", f'  "plugin": {json.dumps(plat)},',
+                      f'  "generated_from": {json.dumps(versions, sort_keys=True)},',
+                      *block("resource_types", offered, False), *block("excluded", excluded, True), "}", ""])
+
+
+def run_resource_types(cfg: dict, platforms: List[str], out_dir: Path) -> int:
+    """Generate app/schemas/<platform>_resource_types.json: every plugin table that can be
+    listed account-wide (tested with dummy credentials), minus tables that aren't resources."""
+    sys.path.insert(0, str(REPO))
+    from app import discovery_query
+
+    overrides = json.loads(RESOURCE_TYPE_OVERRIDES.read_text(encoding="utf-8"))
+    bundle = load_bundle(BUNDLE_IMAGE_FILE)
+    p = pins(cfg)
+    plugin_pins = {k: str(v) for k, v in ((bundle or {}).get("plugins") or p.get("plugin_versions") or {}).items()}
+    eng = Engines(str((bundle or {}).get("steampipe") or p.get("query_engine_version")),
+                  str((bundle or {}).get("powerpipe") or p.get("compliance_engine_version")), bundle=bundle)
+    eng.install()
+    for plat in platforms:
+        err = eng.install_plugin(plat, plugin_pins.get(plat))
+        if err:
+            print(f"plugin {plat}: {err}", file=sys.stderr)
+            return 1
+    if eng.start():
+        print("steampipe failed to start", file=sys.stderr)
+        return 1
+    try:
+        failed = eng.wait_ready(platforms)
+        if failed:
+            print(f"connections not ready: {failed}", file=sys.stderr)
+            return 1
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for plat in platforms:
+            tables = eng.describe(plat)  # discovery covers the cloud's own plugin (not azuread)
+            offered: Dict[str, str] = {}
+            excluded: Dict[str, str] = {}
+            to_test = []
+            for name in sorted(tables):
+                reason = override_reason(name, overrides)
+                if reason:
+                    excluded[name] = reason
+                else:
+                    to_test.append(name)
+            queries = [(t, f"SELECT * FROM {discovery_query.build_table_select(plat, t)} AS q LIMIT 1") for t in to_test]
+            for table, msg in eng.query_each(queries).items():
+                kind = classify(msg)
+                if "deprecated" in msg.lower():
+                    excluded[table] = "deprecated by the plugin"
+                elif kind == "quals":
+                    excluded[table] = "needs required filters (can't be listed account-wide)"
+                elif kind == "schema":
+                    excluded[table] = f"query error: {msg[:120]}"
+                else:  # auth error (expected with dummy credentials), ok, or a plugin quirk
+                    offered[table] = tables[table]["description"] or table
+            versions = {"steampipe": eng.steampipe_version, plat: plugin_pins.get(plat) or "latest"}
+            path = resource_type_file(plat, out_dir)
+            path.write_text(format_resource_types(plat, versions, offered, excluded), encoding="utf-8")
+            print(f"{plat}: {len(offered)} offered, {len(excluded)} excluded -> {path}")
+    finally:
+        eng.stop()
+    return 0
+
+
 # ─── report ──────────────────────────────────────────────────────────────────
 
 ICON = {"error": "❌", "warn": "⚠️", "info": "ℹ️"}
@@ -871,11 +977,16 @@ def main() -> int:
     c.add_argument("--config", default=str(DEFAULT_CONFIG))
     c.add_argument("--platform", default=",".join(PLATFORMS))
     c.add_argument("--out-dir", default=str(SCHEMAS_DIR))
+    rt = sub.add_parser("resource-types", help="regenerate the offered discovery resource types from the plugins")
+    rt.add_argument("--config", default=str(DEFAULT_CONFIG))
+    rt.add_argument("--platform", default=",".join(PLATFORMS))
+    rt.add_argument("--out-dir", default=str(SCHEMAS_DIR))
     args = ap.parse_args()
 
-    if args.cmd == "catalogs":
+    if args.cmd in ("catalogs", "resource-types"):
         cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
-        return run_catalogs(cfg, [p.strip() for p in args.platform.split(",") if p.strip()], Path(args.out_dir))
+        run = run_catalogs if args.cmd == "catalogs" else run_resource_types
+        return run(cfg, [p.strip() for p in args.platform.split(",") if p.strip()], Path(args.out_dir))
 
     if args.cmd == "report":
         results = [json.loads(Path(f).read_text(encoding="utf-8")) for f in args.inputs if Path(f).exists()]

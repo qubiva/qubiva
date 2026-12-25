@@ -1,0 +1,15 @@
+{
+  "_comment": "Rules for the generated discovery resource-type lists (compat.py resource-types). Tables that need required filters, are deprecated or don't exist are excluded automatically by querying them; these rules cover what a query can't tell: tables that aren't resources. Patterns are regular expressions matched against the table name.",
+  "exclude_patterns": [
+    {"pattern": "_metric_", "reason": "utilisation metrics (time series), not resources"},
+    {"pattern": "^(aws|azure|gcp)_cost_", "reason": "cost data, not resources (costs come from the cost query)"},
+    {"pattern": "_forecast_", "reason": "cost forecasts, not resources"},
+    {"pattern": "_pricing_", "reason": "price lists, not resources"}
+  ],
+  "exclude": {
+    "aws_iam_policy_simulator": "simulates IAM decisions, not a resource",
+    "aws_iam_access_advisor": "service last-accessed report, not a resource",
+    "azure_resource_graph": "a query interface over Azure Resource Graph, not a resource type"
+  },
+  "include": {}
+}

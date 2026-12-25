@@ -67,12 +67,14 @@ jobs:
         docker tag qubiva-discovery-runner:release ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:${{ steps.version.outputs.version }}
         docker tag qubiva-discovery-runner:release ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:latest
 
-    - name: Generate AI Cloud Analyst catalogs from the runner image's plugins
+    - name: Generate AI Cloud Analyst catalogs and discovery resource types from the runner image's plugins
       run: |
         mkdir -p catalogs && chmod 777 catalogs
         docker run --rm --entrypoint python3 -v "$PWD:/repo:ro" -v "$PWD/catalogs:/out" \
           qubiva-discovery-runner:release /repo/compat/compat.py catalogs --out-dir /out
-        cp catalogs/*_tables.json app/schemas/
+        docker run --rm --entrypoint python3 -v "$PWD:/repo:ro" -v "$PWD/catalogs:/out" \
+          qubiva-discovery-runner:release /repo/compat/compat.py resource-types --out-dir /out
+        cp catalogs/*_tables.json catalogs/*_resource_types.json app/schemas/
         git diff --stat -- app/schemas/ || true
 
     - name: Push Discovery Runner

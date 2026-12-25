@@ -71,6 +71,14 @@ def stubbed(monkeypatch):
     monkeypatch.setattr(compat, "latest_stable_tag", lambda repo: "v9.9.9")
     monkeypatch.setattr(compat, "repo_exists", lambda repo: True)
     monkeypatch.setattr(compat, "load_bundle", lambda *a: CONSISTENT_BUNDLE)
+    monkeypatch.setattr(compat, "load_resource_types", lambda plat, *a: RESOURCE_TYPES.get(plat, {}))
+
+
+RESOURCE_TYPES = {
+    "aws": {"aws_s3_bucket": "S3", "azure_vm": "wrong cloud"},
+    "azure": {"azure_storage_account": "Storage"},
+    "gcp": {"gcp_storage_bucket": "Buckets"},
+}
 
 
 CONSISTENT_BUNDLE = {
@@ -97,7 +105,9 @@ def test_static_reports_the_known_failure_modes(stubbed):
     assert any("plugin azuread" in w for w in messages(res, "warn"))
 
 
-def test_static_passes_a_consistent_config(stubbed):
+def test_static_passes_a_consistent_config(stubbed, monkeypatch):
+    clean = {k: {t: d for t, d in v.items() if t.startswith(f"{k}_")} for k, v in RESOURCE_TYPES.items()}
+    monkeypatch.setattr(compat, "load_resource_types", lambda plat, *a: clean.get(plat, {}))
     cfg = {
         "query_engine_versions": {"query_engine_version": "v2.6.0", "compliance_engine_version": "v1.9.4",
                                   "plugin_versions": {"aws": "1.38.2", "azure": "1.19.3", "azuread": "1.11.1", "gcp": "1.16.0"}},
@@ -135,6 +145,24 @@ def test_repo_bundle_matches_repo_config():
     res = compat.Result("static")
     compat.check_bundle_matches_config(cfg, bundle, res)
     assert res.errors == 0, messages(res, "error")
+
+
+def test_resource_type_overrides_exclude_non_resources():
+    import json
+    overrides = json.loads(compat.RESOURCE_TYPE_OVERRIDES.read_text(encoding="utf-8"))
+    assert compat.override_reason("gcp_compute_disk_metric_read_ops", overrides)
+    assert compat.override_reason("aws_cost_by_service_monthly", overrides)
+    assert compat.override_reason("azure_cost_forecast_daily", overrides)
+    assert compat.override_reason("aws_iam_policy_simulator", overrides)
+    assert compat.override_reason("aws_s3_bucket", overrides) is None
+    assert compat.override_reason("aws_ce_anomaly_monitor", overrides) is None
+
+
+def test_resource_types_format_round_trips():
+    import json
+    text = compat.format_resource_types("aws", {"aws": "1.38.2"}, {"aws_b": "B", "aws_a": "A"}, {"aws_x": "why"})
+    data = json.loads(text)
+    assert data["resource_types"] == {"aws_a": "A", "aws_b": "B"} and data["excluded"] == {"aws_x": "why"}
 
 
 def test_report_fails_only_on_non_canary_errors():
