@@ -248,6 +248,8 @@ Requires the AI Gateway (LiteLLM proxy) to be enabled in your Helm deployment. F
 | AI-powered querying | ✓ | ✓ | ✓ |
 | Credential management | ✓ | ✓ | ✓ |
 
+Permissions the scanning credentials need: [docs/cloud-permissions.md](docs/cloud-permissions.md).
+
 ---
 
 ## Architecture

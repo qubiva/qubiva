@@ -37,6 +37,11 @@
             <div class="form-group" style="display: none;">
               <label for="cloud-id">Cloud ID</label>
               <input type="text" id="cloud-id" class="form-control" placeholder="AWS or GCP or Azure account ID" required autocomplete="off">
+              <small class="form-text text-muted">
+                Scans use read-only access. See the
+                <a href="https://github.com/qubiva/qubiva/blob/main/docs/cloud-permissions.md" target="_blank" rel="noopener">permissions the credentials need</a>.
+                Before each scan, Qubiva checks that the credentials work and reach this account.
+              </small>
             </div>
 
             <!-- Credential Selection Method -->
