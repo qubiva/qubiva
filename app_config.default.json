@@ -167,6 +167,7 @@
     "aws": {
       "compliance": {
         "github_url": "github.com/turbot/steampipe-mod-aws-compliance",
+        "version": "v1.14.0",
         "mod_name": "aws_compliance",
         "benchmarks": [
           {
@@ -305,11 +306,15 @@
       },
       "cost": {
         "github_url": "github.com/turbot/steampipe-mod-aws-thrifty",
+        "version": "v1.2.0",
         "mod_name": "aws_thrifty",
         "benchmarks": [
           {
-            "id": "api_gateway",
-            "display": "API Gateway Checks"
+            "id": "apigateway",
+            "display": "API Gateway Checks",
+            "aliases": [
+              "api_gateway"
+            ]
           },
           {
             "id": "cloudfront",
@@ -364,8 +369,11 @@
             "display": "Lambda Checks"
           },
           {
-            "id": "networking",
-            "display": "Networking Checks"
+            "id": "network",
+            "display": "Networking Checks",
+            "aliases": [
+              "networking"
+            ]
           },
           {
             "id": "rds",
@@ -391,6 +399,7 @@
       },
       "public_access_risks": {
         "github_url": "github.com/turbot/steampipe-mod-aws-perimeter",
+        "version": "v1.0.1",
         "mod_name": "aws_perimeter",
         "benchmarks": [
           {
@@ -534,10 +543,8 @@
         "aws_cost_by_service_monthly": "AWS Cost Explorer - Cost by Service (Monthly)",
         "aws_cost_by_service_usage_type_daily": "AWS Cost Explorer - Cost by Service and Usage Type (Daily)",
         "aws_cost_by_service_usage_type_monthly": "AWS Cost Explorer - Cost by Service and Usage Type (Monthly)",
-        "aws_cost_by_tag": "AWS Cost Explorer - Cost By Tags",
         "aws_cost_forecast_daily": "AWS Cost Explorer - Cost Forecast (Daily)",
         "aws_cost_forecast_monthly": "AWS Cost Explorer - Cost Forecast (Monthly)",
-        "aws_cost_usage": "AWS Cost Explorer - Cost and Usage",
         "aws_costoptimizationhub_recommendation": "AWS Cost Optimization Hub Recommendation",
         "aws_datasync_task": "AWS DataSync Task",
         "aws_dax_cluster": "AWS DAX Cluster",
@@ -688,7 +695,6 @@
         "aws_guardduty_threat_intel_set": "AWS GuardDuty ThreatIntelSet",
         "aws_health_affected_entity": "AWS Health Affected Entity",
         "aws_health_event": "AWS Health Event",
-        "aws_iam_access_advisor": "AWS IAM Access Advisor",
         "aws_iam_access_key": "AWS IAM User Access Key",
         "aws_iam_account_password_policy": "AWS IAM Account Password Policy",
         "aws_iam_account_summary": "AWS IAM Account Summary",
@@ -699,7 +705,6 @@
         "aws_iam_open_id_connect_provider": "AWS IAM OpenID Connect Provider",
         "aws_iam_policy": "AWS IAM Policy",
         "aws_iam_policy_attachment": "AWS IAM Policy Attachment",
-        "aws_iam_policy_simulator": "AWS IAM Policy Simulator",
         "aws_iam_role": "AWS IAM Role",
         "aws_iam_saml_provider": "AWS IAM Saml Provider",
         "aws_iam_server_certificate": "AWS IAM Server Certificate",
@@ -768,12 +773,9 @@
         "aws_organizations_delegated_administrator": "AWS Organizations Delegated Administrator",
         "aws_organizations_delegated_services_for_account": "AWS Organizations Delegated Services For Account",
         "aws_organizations_organizational_unit": "AWS Organizations Organizational Unit",
-        "aws_organizations_policy": "AWS Organizations Policy",
-        "aws_organizations_policy_target": "AWS Organizations Policy Target",
         "aws_organizations_root": "AWS Organizations Root",
         "aws_pinpoint_app": "AWS Pinpoint App",
         "aws_pipes_pipe": "AWS Pipes Pipe",
-        "aws_pricing_product": "AWS Pricing Product",
         "aws_pricing_service_attribute": "AWS Pricing Service Attribute",
         "aws_quicksight_account_setting": "AWS QuickSight Account Setting",
         "aws_quicksight_data_set": "AWS QuickSight Dataset",
@@ -843,9 +845,6 @@
         "aws_s3_bucket_intelligent_tiering_configuration": "AWS S3 Bucket Intelligent Tiering Configuration",
         "aws_s3_directory_bucket": "AWS S3 Directory Bucket",
         "aws_s3_multi_region_access_point": "AWS S3 Multi Region Access Point",
-        "aws_s3_multipart_upload": "AWS S3 Multipart Upload",
-        "aws_s3_object": "List AWS S3 Objects in S3 buckets by bucket name.",
-        "aws_s3_object_version": "AWS S3 Object Version",
         "aws_s3tables_namespace": "AWS S3Tables Namespace",
         "aws_s3tables_table": "AWS S3Tables Table",
         "aws_s3tables_table_bucket": "AWS S3Tables Table Bucket",
@@ -895,7 +894,6 @@
         "aws_shield_protection": "AWS Shield Protection",
         "aws_shield_protection_group": "AWS Shield Protection Group",
         "aws_shield_subscription": "AWS Shield Subscription",
-        "aws_simspaceweaver_simulation": "AWS SimSpace Weaver Simulation",
         "aws_sns_subscription": "AWS SNS Subscription",
         "aws_sns_topic": "AWS SNS Topic",
         "aws_sns_topic_subscription": "AWS SNS Topic Subscription",
@@ -924,8 +922,6 @@
         "aws_transfer_connector": "AWS Transfer Connector",
         "aws_transfer_server": "AWS Transfer Server",
         "aws_transfer_user": "AWS Transfer User",
-        "aws_trusted_advisor_check_result": "AWS Trusted Advisor Check Result",
-        "aws_trusted_advisor_check_summary": "AWS Trusted Advisor Check Summary",
         "aws_vpc": "AWS VPC",
         "aws_vpc_block_public_access_options": "AWS VPC Block Public Access Options",
         "aws_vpc_customer_gateway": "AWS VPC Customer Gateway",
@@ -986,6 +982,7 @@
     "azure": {
       "compliance": {
         "github_url": "github.com/turbot/steampipe-mod-azure-compliance",
+        "version": "v2.6.0",
         "mod_name": "azure_compliance",
         "benchmarks": [
           {
@@ -1052,6 +1049,7 @@
       },
       "cost": {
         "github_url": "github.com/turbot/steampipe-mod-azure-thrifty",
+        "version": "v1.1.0",
         "mod_name": "azure_thrifty",
         "benchmarks": [
           {
@@ -1074,6 +1072,7 @@
       },
       "public_access_risks": {
         "github_url": "github.com/turbot/steampipe-mod-aws-perimeter",
+        "version": "v1.0.1",
         "mod_name": "aws_perimeter",
         "benchmarks": [
           {
@@ -1273,6 +1272,7 @@
     "gcp": {
       "compliance": {
         "github_url": "github.com/turbot/steampipe-mod-gcp-compliance",
+        "version": "v1.3.2",
         "mod_name": "gcp_compliance",
         "benchmarks": [
           {
@@ -1327,6 +1327,7 @@
       },
       "cost": {
         "github_url": "github.com/turbot/steampipe-mod-gcp-thrifty",
+        "version": "v1.0.1",
         "mod_name": "gcp_thrifty",
         "benchmarks": [
           {
@@ -1389,6 +1390,7 @@
       },
       "public_access_risks": {
         "github_url": "github.com/turbot/steampipe-mod-aws-perimeter",
+        "version": "v1.0.1",
         "mod_name": "aws_perimeter",
         "benchmarks": [
           {
@@ -1547,10 +1549,10 @@
     }
   },
   "query_engine_versions": {
-    "query_engine_version": "v2.1.0",
-    "compliance_engine_version": "v1.3.0",
+    "query_engine_version": "v2.6.0",
+    "compliance_engine_version": "v1.9.4",
     "plugin_versions": {
-      "aws": "1.23.0",
+      "aws": "1.38.2",
       "azure": "1.8.0",
       "gcp": "0.52.0"
     }
