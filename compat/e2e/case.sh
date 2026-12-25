@@ -55,7 +55,7 @@ case "$CASE" in
     rc=$(run_runner)
     [[ "$rc" == 0 ]] || fail "runner exited $rc"
     [[ "$(final_state)" == "completed" ]] || fail "final state '$(final_state)', expected completed"
-    expect_log "is part of the image"
+    expect_log "Query engine plugin aws@$(jq -r .plugins.aws /home/runner/bundle.json) installed"
     expect_log "Discovered 1 resources from 1/5 resource types (4 failed)"
     grep -q 'regions = \["\*"\]' /home/runner/config/aws.spc || fail "aws connection does not cover all regions"
     f=$(find "$STORE" -name 'discovery_*.json' | head -1); [[ -n "$f" ]] || fail "no discovery result saved"
@@ -97,7 +97,7 @@ case "$CASE" in
     rc=$(run_runner)
     [[ "$rc" == 0 ]] || fail "runner exited $rc"
     [[ "$(final_state)" == "completed" ]] || fail "final state '$(final_state)', expected completed"
-    expect_log "is part of the image"
+    expect_log "Query engine plugin azure@$(jq -r .plugins.azure /home/runner/bundle.json) installed"
     [[ -f /home/runner/config/azure.spc && -f /home/runner/config/azuread.spc ]] || fail "azure/azuread connections not written"
     ;;
   discovery-legacy-config)
@@ -116,7 +116,7 @@ case "$CASE" in
            MOD_NAME=aws_thrifty BENCHMARK_ID=apigateway
     rc=$(run_runner)
     [[ "$rc" == 0 ]] || fail "runner exited $rc"
-    expect_log "from the image"
+    expect_log "Installing mod github.com/turbot/steampipe-mod-aws-thrifty@"
     s="$(final_state)"; [[ "$s" == "benchmark failed" || "$s" == "benchmark succeeded" ]] || fail "final state '$s'"
     ;;
   benchmark-custom)
@@ -156,6 +156,15 @@ EOF
     [[ "$(final_state)" == "benchmark failed" ]] || fail "final state '$(final_state)', expected benchmark failed"
     n=$(find "$STORE" -name 'benchmark_custom.benchmark.*.json' | wc -l)
     [[ "$n" == 2 ]] || fail "expected 2 benchmark results (clean, dirty), found $n"
+    ;;
+  no-turbot-software-in-image)
+    # Turbot distributes Steampipe/Powerpipe (and their plugins/mods) under its own terms;
+    # Qubiva images must never contain them — jobs download them at run time. Checked on
+    # a fresh container, before anything has been downloaded.
+    found=$(find / -xdev \( -path /proc -o -path /sys -o -path /repo -o -path /tmp \) -prune -o \
+              \( -iname 'steampipe*' -o -iname 'powerpipe*' -o -name 'sp' -o -name 'pp' \
+                 -o -path '*hub.steampipe.io*' -o -path '/home/runner/mods*' \) -print 2>/dev/null | head -5)
+    [[ -z "$found" ]] || fail "Turbot software found in the image: $found"
     ;;
   credential-classifier)
     # documented provider error texts -> the credential check's categories

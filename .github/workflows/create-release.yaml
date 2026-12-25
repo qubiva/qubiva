@@ -59,8 +59,9 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
 
-    # The runner image comes first: the app's AI Cloud Analyst catalogs are generated
-    # from the plugins inside it, so the released app and runner always match.
+    # The runner image comes first: the app's AI Cloud Analyst catalogs and resource types
+    # are generated from the plugin versions it pins (bundle.json; the plugins themselves
+    # are downloaded from Turbot, never shipped), so the released app and runner match.
     - name: Build Discovery Runner
       run: |
         docker build -t qubiva-discovery-runner:release ./discovery_runner

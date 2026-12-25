@@ -659,26 +659,31 @@ class QuerySessionManager:
     async def _ensure_plugin_installed(
         self, conversation_id: str, platform: str
     ):
-        """Check the pod's image contains the plugin the connection files name.
+        """Install a query engine plugin in the pod if not already present.
 
-        Plugins are part of the runner image (bundle.json) at the versions the app
-        config pins (the compatibility check enforces they match); nothing is
-        downloaded into session pods. Raises if the plugin is missing, which means
-        the runner image is from a different release than the app.
+        Checks for the exact version the connection files name (plugin = "aws@1.38.2"):
+        a different installed version would not satisfy that connection. Plugins are
+        downloaded from Turbot's registry (they are not shipped in the runner image).
         """
-        ref = self._plugin_ref(platform)
-        plugin_dir = ref if "@" in ref else f"{ref}@latest"
+        install_cmd = self._plugin_ref(platform)
+        plugin_dir = install_cmd if "@" in install_cmd else f"{install_cmd}@latest"
         check = await self.exec_in_pod(
             conversation_id,
             ["/bin/sh", "-c",
              f"test -d /home/runner/plugins/hub.steampipe.io/plugins/turbot/{plugin_dir} && echo INSTALLED || echo MISSING"],
             timeout=10,
         )
-        if "INSTALLED" not in check.get("output", ""):
-            raise RuntimeError(
-                f"Query engine plugin {ref} is not part of the runner image. "
-                "Use the discovery-runner image from the same Qubiva release as the app."
-            )
+        if "INSTALLED" in check.get("output", ""):
+            return  # Already installed
+
+        logger.info("Installing %s plugin in session pod", install_cmd)
+        await self.exec_in_pod(
+            conversation_id,
+            ["/bin/sh", "-c",
+             f"export HOME=/home/runner && export PATH=/home/runner/bin:$PATH && "
+             f"sp plugin install {install_cmd} 2>&1"],
+            timeout=180,
+        )
 
     async def _write_default_platform_connection(
         self,
@@ -921,9 +926,12 @@ class QuerySessionManager:
         """Shell script that starts the query engine in service (database) mode.
 
         Lazy connect version:
-        1. Checks the runner image contains the query engine and plugins (bundle.json)
-        2. Starts the query service on port 9193 with the pod's own password
-        3. Sleeps to keep the container alive (connections are added later via exec)
+        1. Downloads the query engine from Turbot (official release, renamed 'sp') at the
+           version this release was tested with (bundle.json in the runner image holds
+           version numbers only; no Turbot software is shipped in the image)
+        2. Installs the plugin(s) for the CLOUD_PLATFORM hint at their pinned versions
+        3. Starts the query service on port 9193 with the pod's own password
+        4. Sleeps to keep the container alive (connections are added later via exec)
         """
         return """
 set -e
@@ -940,17 +948,52 @@ if [ -z "$QUERY_ENGINE_DB_PASSWORD" ]; then
     exit 1
 fi
 
-# The query engine and plugins are part of the runner image (bundle.json)
-if [ ! -x "$HOME/bin/sp" ] || [ ! -f "$HOME/bundle.json" ]; then
-    echo "This runner image has no built-in query engine (bundle.json)." \
-         "Use the discovery-runner image from the same Qubiva release as the app." >&2
-    exit 1
+PLATFORM="${CLOUD_PLATFORM:-aws}"
+VERSIONS="$HOME/bundle.json"
+pinned() { [ -f "$VERSIONS" ] && jq -r "$1 // empty" "$VERSIONS" || true; }
+
+# Download the query engine (official release) at the tested version
+SP_VERSION="$(pinned .steampipe)"
+SP_VERSION="${SP_VERSION:-${QUERY_ENGINE_VERSION:-latest}}"
+if [ ! -x "$HOME/bin/sp" ]; then
+    echo "Installing query engine ${SP_VERSION}..."
+    mkdir -p "$HOME/bin"
+    cd /tmp
+    if [ "$SP_VERSION" = "latest" ]; then
+        curl -fsSL "https://github.com/turbot/steampipe/releases/latest/download/steampipe_linux_amd64.tar.gz" -o steampipe.tar.gz
+    else
+        curl -fsSL "https://github.com/turbot/steampipe/releases/download/${SP_VERSION}/steampipe_linux_amd64.tar.gz" -o steampipe.tar.gz
+    fi
+    tar -xzf steampipe.tar.gz
+    mv steampipe "$HOME/bin/sp"
+    chmod +x "$HOME/bin/sp"
+    rm -f steampipe.tar.gz
 fi
-echo "Query engine and plugins are part of the image: $(sp --version 2>/dev/null | head -1)"
 cd "$HOME"
 
-# No connections until connect_account writes them (the image ships without defaults)
+# Install plugin(s) at their tested versions — pre-installed so connect_account is fast
+install_plugin() {
+    v="$(pinned ".plugins[\\"$1\\"]")"
+    if [ -n "$v" ]; then
+        sp plugin install "$1@$v" 2>&1 || echo "Warning: Failed to install $1@$v plugin"
+    else
+        sp plugin install "$1" 2>&1 || echo "Warning: Failed to install $1 plugin"
+    fi
+}
+if [ "$PLATFORM" = "all" ]; then
+    echo "Installing all cloud plugins..."
+    for p in aws gcp azure azuread; do install_plugin "$p"; done
+else
+    install_plugin "$PLATFORM"
+    [ "$PLATFORM" = "azure" ] && install_plugin azuread
+fi
+
+# Remove default .spc files created by plugin install — they define empty
+# connections that use the default credential chain (env vars / IMDS) and
+# would shadow the explicit-credential connections we write via connect_account.
+# In the query engine v2 the config dir is $HOME/config/ (not .steampipe/config/).
 rm -f "$HOME/config/aws.spc" "$HOME/config/gcp.spc" "$HOME/config/azure.spc" "$HOME/config/azuread.spc"
+echo "Cleaned up default plugin .spc files"
 
 # Start query service in database mode — no connections yet
 echo "Starting query service on port 9193 (lazy connect mode)..."

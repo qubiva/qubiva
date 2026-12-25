@@ -197,7 +197,7 @@ def check_bundle_matches_config(cfg: dict, bundle: dict, res: "Result") -> None:
     for platform, key, mod in configured_mods(cfg):
         url = mod["github_url"].replace("https://", "").strip("/")
         if url not in baked_mods:
-            res.add("error", "bundle", platform, key, f"{url} is configured but not in bundle.json (not in the image)")
+            res.add("error", "bundle", platform, key, f"{url} is configured but has no pinned version in bundle.json")
         elif vnorm(str(mod.get("version") or "")) != vnorm(str(baked_mods[url])):
             res.add("error", "bundle", platform, key,
                     f"app config says {mod.get('version')}, bundle.json says {baked_mods[url]}")
@@ -655,13 +655,14 @@ def run_runtime(cfg: dict, platforms: List[str], canary: bool) -> Result:
     powerpipe_v = latest_stable_tag("turbot/powerpipe") if canary else str(p.get("compliance_engine_version"))
     res.versions = {"steampipe": steampipe_v or "?", "powerpipe": powerpipe_v or "?"}
 
-    # Pinned runs inside the runner image test what the image ships (bundle.json).
+    # Pinned runs use the versions in the runner image's bundle.json (version numbers
+    # only; the tools are downloaded from Turbot, exactly as jobs do).
     image_bundle = None if canary else load_bundle(BUNDLE_IMAGE_FILE)
     if image_bundle:
         steampipe_v, powerpipe_v = image_bundle.get("steampipe"), image_bundle.get("powerpipe")
         plugin_pins = {k: str(v) for k, v in (image_bundle.get("plugins") or {}).items()}
-        res.versions = {"steampipe": steampipe_v, "powerpipe": powerpipe_v, "source": "runner image"}
-    eng = Engines(steampipe_v or "", powerpipe_v or "", bundle=image_bundle)
+        res.versions = {"steampipe": steampipe_v, "powerpipe": powerpipe_v, "source": "runner image bundle.json"}
+    eng = Engines(steampipe_v or "", powerpipe_v or "")
     try:
         eng.install()
     except Exception as e:  # noqa: BLE001
@@ -735,7 +736,7 @@ def run_runtime(cfg: dict, platforms: List[str], canary: bool) -> Result:
             catalog_file = SCHEMAS_DIR / f"{plat}_tables.json"
             if catalog_file.exists():
                 catalog = json.loads(catalog_file.read_text(encoding="utf-8")).get("tables", {})
-                # Releases regenerate the catalogs from the image's plugins, so a stale
+                # Releases regenerate the catalogs from the pinned plugins, so a stale
                 # repo copy is a warning (refresh it with `compat.py catalogs`), not a failure.
                 for table, info in catalog.items():
                     if table not in catalog_cols:
@@ -878,7 +879,7 @@ def run_resource_types(cfg: dict, platforms: List[str], out_dir: Path) -> int:
     p = pins(cfg)
     plugin_pins = {k: str(v) for k, v in ((bundle or {}).get("plugins") or p.get("plugin_versions") or {}).items()}
     eng = Engines(str((bundle or {}).get("steampipe") or p.get("query_engine_version")),
-                  str((bundle or {}).get("powerpipe") or p.get("compliance_engine_version")), bundle=bundle)
+                  str((bundle or {}).get("powerpipe") or p.get("compliance_engine_version")))
     eng.install()
     for plat in platforms:
         err = eng.install_plugin(plat, plugin_pins.get(plat))

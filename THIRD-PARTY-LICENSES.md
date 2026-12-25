@@ -65,9 +65,10 @@ into or distributed as part of Qubiva source code.
 
 | Tool | License | Publisher | Notes |
 |------|---------|-----------|-------|
-| [Steampipe](https://steampipe.io) | AGPL-3.0 | Turbot HQ, Inc. | SQL query engine for cloud APIs. Downloaded into runner images at build time. Executed as a standalone process. |
-| [Powerpipe](https://powerpipe.io) | AGPL-3.0 | Turbot HQ, Inc. | Compliance benchmark runner. Downloaded into runner images at build time. Executed as a standalone process. |
-| [Steampipe Plugins](https://hub.steampipe.io) | Apache-2.0 | Turbot HQ, Inc. | Cloud provider plugins (AWS, Azure, GCP). Downloaded at runtime by Steampipe. |
+| [Steampipe](https://steampipe.io) | AGPL-3.0 | Turbot HQ, Inc. | SQL query engine for cloud APIs. **Not included in Qubiva images**: the discovery runner downloads Turbot's official release at run time, at the version listed in `discovery_runner/bundle.json`. Executed as a standalone process. |
+| [Powerpipe](https://powerpipe.io) | AGPL-3.0 | Turbot HQ, Inc. | Compliance benchmark runner. **Not included in Qubiva images**: downloaded from Turbot's official releases at run time, at the version in `discovery_runner/bundle.json`. Executed as a standalone process. |
+| [Steampipe Plugins](https://hub.steampipe.io) | Apache-2.0 | Turbot HQ, Inc. | Cloud provider plugins (AWS, Azure, Entra ID, GCP). **Not included in Qubiva images**: installed from Turbot's registry at run time, at the versions in `discovery_runner/bundle.json`. |
+| [Powerpipe Mods](https://hub.powerpipe.io) | Apache-2.0 | Turbot HQ, Inc. | Compliance, cost and perimeter benchmarks. **Not included in Qubiva images**: installed from their GitHub repositories at run time, at the versions in `discovery_runner/bundle.json`. |
 | [OpenTofu](https://opentofu.org) | MPL-2.0 | The OpenTofu Authors | IaC engine (default). Downloaded into IaC runner at build time. |
 | [Terraform](https://www.terraform.io) | BSL 1.1 | HashiCorp, Inc. | Alternative IaC engine (optional). Users must accept HashiCorp's license terms. |
 | [Conftest](https://www.conftest.dev) | Apache-2.0 | Instrumenta | OPA policy testing tool. Downloaded into IaC runner at build time. |
@@ -83,7 +84,14 @@ at https://www.gnu.org/licenses/agpl-3.0.html and is included in each
 tool's binary distribution.
 
 Qubiva itself is licensed under AGPL-3.0. Steampipe and Powerpipe are
-executed as separate processes and are not distributed as part of Qubiva.
+executed as separate processes and are not distributed as part of Qubiva: no
+Qubiva image or release contains them (an automated check in the compatibility
+workflow fails if they ever appear in the runner image). Each deployment downloads
+Turbot's official releases directly from Turbot.
+
+Note: the v0.4.0 discovery-runner image briefly included these Turbot binaries,
+plugins and mods. That image and release were withdrawn; v0.4.1 restores
+run-time download.
 
 ### Terraform BSL 1.1 Note
 

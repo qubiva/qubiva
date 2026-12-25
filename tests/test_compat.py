@@ -134,7 +134,7 @@ def test_mod_missing_from_bundle_is_an_error():
     res = compat.Result("static")
     bundle = dict(CONSISTENT_BUNDLE, mods={})
     compat.check_bundle_matches_config(CFG, bundle, res)
-    assert any("not in bundle.json" in e for e in messages(res, "error"))
+    assert any("no pinned version in bundle.json" in e for e in messages(res, "error"))
 
 
 def test_repo_bundle_matches_repo_config():

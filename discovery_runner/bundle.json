@@ -1,5 +1,5 @@
 {
-  "_comment": "What this runner image installs at build time. Fixed per Qubiva release; jobs never download engines, plugins or these mods. Change versions here, then run the compatibility check (compat/compat.py). app_config.default.json query_engine_versions and mod versions must match (the check enforces it).",
+  "_comment": "Tested versions of the Turbot tools for this Qubiva release (version numbers only). The tools themselves are NOT in the runner image: runner.sh downloads the official releases from Turbot at run time, at exactly these versions. Change versions here, then run the compatibility check (compat/compat.py). app_config.default.json query_engine_versions and mod versions must match (the check enforces it).",
   "steampipe": "v2.6.0",
   "powerpipe": "v1.9.4",
   "plugins": {

@@ -2,6 +2,54 @@
 
 set -o pipefail  # Make pipes propagate errors
 
+# --- Turbot tools: downloaded at run time, never shipped in this image --------
+# Steampipe, Powerpipe, their plugins and mods are Turbot products distributed under
+# Turbot's terms ("free to download and use"). This image does not contain or
+# redistribute them: each job downloads the official releases from Turbot at the
+# versions this Qubiva release was tested with (bundle.json holds the version numbers
+# only). The query engine binary is stored as `sp` and the compliance engine as `pp`.
+VERSIONS_FILE="/home/runner/bundle.json"
+pinned() { [[ -f "$VERSIONS_FILE" ]] && jq -r "$1 // empty" "$VERSIONS_FILE"; }
+plugin_dir() { echo "${STEAMPIPE_INSTALL_DIR:-$HOME/.steampipe}/plugins/hub.steampipe.io/plugins/turbot/$1@${2#v}"; }
+
+# Downloads the query engine (official release) unless this pod already has it.
+install_query_engine() {
+    [[ -x "$HOME/bin/sp" ]] && return 0
+    local v; v="$(pinned .steampipe)"
+    [[ -n "$v" ]] || { echo "No query engine version in $VERSIONS_FILE" >&2; return 1; }
+    echo "Downloading query engine $v..."
+    mkdir -p "$HOME/bin"
+    curl -fsSL --retry 3 "https://github.com/turbot/steampipe/releases/download/$v/steampipe_linux_amd64.tar.gz" \
+        -o /tmp/steampipe.tar.gz 2> /tmp/steampipe_error || { cat /tmp/steampipe_error >&2; return 1; }
+    tar -xzf /tmp/steampipe.tar.gz -C "$HOME/bin" steampipe 2>> /tmp/steampipe_error || { cat /tmp/steampipe_error >&2; return 1; }
+    mv "$HOME/bin/steampipe" "$HOME/bin/sp" && chmod +x "$HOME/bin/sp"
+    rm -f /tmp/steampipe.tar.gz
+}
+
+# Downloads the compliance engine (official release) unless this pod already has it.
+install_compliance_engine() {
+    [[ -x "$HOME/bin/pp" ]] && return 0
+    local v; v="$(pinned .powerpipe)"
+    [[ -n "$v" ]] || { echo "No compliance engine version in $VERSIONS_FILE" >&2; return 1; }
+    echo "Downloading compliance engine $v..."
+    mkdir -p "$HOME/bin"
+    curl -fsSL --retry 3 "https://github.com/turbot/powerpipe/releases/download/$v/powerpipe.linux.amd64.tar.gz" \
+        -o /tmp/powerpipe.tar.gz 2> /tmp/powerpipe_error || { cat /tmp/powerpipe_error >&2; return 1; }
+    tar -xzf /tmp/powerpipe.tar.gz -C "$HOME/bin" powerpipe 2>> /tmp/powerpipe_error || { cat /tmp/powerpipe_error >&2; return 1; }
+    mv "$HOME/bin/powerpipe" "$HOME/bin/pp" && chmod +x "$HOME/bin/pp"
+    rm -f /tmp/powerpipe.tar.gz
+}
+
+# Installs a plugin at its pinned version unless already present.
+install_plugin() {
+    local plugin="$1" v
+    v="$(pinned ".plugins[\"$plugin\"]")"
+    [[ -n "$v" ]] || { echo "No version for plugin $plugin in $VERSIONS_FILE" >&2; return 1; }
+    [[ -d "$(plugin_dir "$plugin" "$v")" ]] && return 0
+    echo "Installing plugin $plugin@$v..."
+    sp plugin install "$plugin@${v#v}" --progress=false
+}
+
 # --- Pool mode: pre-install binaries/plugins and wait for trigger ------------
 if [[ "$POOL_MODE" == "true" ]]; then
     echo "=== POOL MODE: Preparing discovery runner pod ==="
@@ -17,13 +65,13 @@ if [[ "$POOL_MODE" == "true" ]]; then
 
     mkdir -p "$HOME/bin" "$HOME/output" "$STEAMPIPE_HOME/config"
 
-    # Engines, plugins and mods are part of the image (bundle.json): nothing to install.
-    if [[ ! -x "$HOME/bin/sp" || ! -x "$HOME/bin/pp" || ! -f "$HOME/bundle.json" ]]; then
-        echo "ERROR: this runner image has no built-in query/compliance engines (bundle.json)." \
-             "Use the discovery-runner image from the same Qubiva release as the app." >&2
-        exit 1
-    fi
-    echo "Engines and plugins are part of the image: $(sp --version 2>/dev/null | head -1), $(pp --version 2>/dev/null | head -1)"
+    # Download the engines and every cloud plugin now (pinned versions), so jobs that
+    # claim this pod start without waiting for downloads.
+    install_query_engine || echo "Warning: failed to download the query engine"
+    install_compliance_engine || echo "Warning: failed to download the compliance engine"
+    for plugin in aws gcp azure azuread; do
+        install_plugin "$plugin" || echo "Warning: failed to install the $plugin plugin"
+    done
 
     # Remove default .spc files (will be created per-job with actual credentials).
     # The query engine reads $STEAMPIPE_INSTALL_DIR/config.
@@ -73,11 +121,11 @@ MOD_TYPE="${MOD_TYPE}"
 BENCHMARK_ID="${BENCHMARK_ID}"
 MOD_GITHUB_URL="${MOD_GITHUB_URL}"
 MOD_NAME="${MOD_NAME}"
-# Images built with bundle.json contain fixed engine/plugin/mod versions for this
-# release; those are always used. A different version requested by the app (e.g. a
-# leftover config setting) is ignored with a warning.
-BUNDLE_FILE="/home/runner/bundle.json"
-bundle_get() { [[ -f "$BUNDLE_FILE" ]] && jq -r "$1 // empty" "$BUNDLE_FILE"; }
+# This release's tested engine/plugin/mod versions (bundle.json) are always used. A
+# different version requested by the app (e.g. a leftover config setting) is ignored
+# with a warning.
+BUNDLE_FILE="$VERSIONS_FILE"
+bundle_get() { pinned "$1"; }
 if [[ -f "$BUNDLE_FILE" ]]; then
     _cloud="$(echo "${CLOUD_PLATFORM}" | tr '[:upper:]' '[:lower:]')"
     _baked_plugin="$(bundle_get ".plugins[\"$_cloud\"]")"
@@ -275,21 +323,13 @@ handle_error() {
     exit 1
 }
 
-# True when a plugin at this exact version was installed into the image at build time
-plugin_in_image() {
-    local plugin="$1" version="$2"
-    [[ -f "$BUNDLE_FILE" && -n "$version" && "$version" != "latest" ]] || return 1
-    [[ "$(bundle_get ".plugins[\"$plugin\"]")" == "${version#v}" ]] || return 1
-    [[ -d "${STEAMPIPE_INSTALL_DIR:-$HOME/.steampipe}/plugins/hub.steampipe.io/plugins/turbot/${plugin}@${version#v}" ]]
-}
-
 setup_query_engine() {
-    # The query engine is part of the image (installed at build time from bundle.json)
-    [[ -x "$HOME/bin/sp" ]] || handle_error "Query engine is not part of this runner image. Use the discovery-runner image from the same Qubiva release as the app."
+    # Downloaded from Turbot at the pinned version (nothing Turbot ships is in this image)
+    install_query_engine || handle_error "Failed to download the query engine"
     echo "Query engine: $(sp --version 2>/dev/null | head -1)"
 
     # A version-pinned plugin is only usable when the connection names that version
-    # (plugin = "aws@1.38.2"); PLUGIN_VERSION is the image's version (see bundle.json).
+    # (plugin = "aws@1.38.2"); PLUGIN_VERSION is this release's version (bundle.json).
     local plugin_ref="$CLOUD_PLATFORM@${PLUGIN_VERSION#v}"
 
     # Azure plugins read credentials from these variables
@@ -305,14 +345,16 @@ setup_query_engine() {
     baked_azuread="$(bundle_get '.plugins.azuread')"
     AZUREAD_REF="azuread@${baked_azuread#v}"
 
-    # Plugins are part of the image; nothing is downloaded during a job
-    plugin_in_image "$CLOUD_PLATFORM" "$PLUGIN_VERSION" \
-        || handle_error "Query engine plugin $plugin_ref is not part of this runner image"
+    # Plugins are installed from Turbot's registry at the pinned versions
+    install_plugin "$CLOUD_PLATFORM" > /tmp/plugin_error 2>&1 \
+        || handle_error "Failed to install query engine plugin $plugin_ref: $(tail -c 500 /tmp/plugin_error)"
     if [[ "$CLOUD_PLATFORM" == "azure" ]]; then
-        plugin_in_image azuread "$baked_azuread" \
-            || handle_error "Query engine plugin $AZUREAD_REF is not part of this runner image"
+        install_plugin azuread > /tmp/plugin_error 2>&1 \
+            || handle_error "Failed to install query engine plugin $AZUREAD_REF: $(tail -c 500 /tmp/plugin_error)"
     fi
-    echo "Query engine plugin $plugin_ref is part of the image"
+    # Remove default connection files a plugin install may create; the job writes its own
+    rm -f "${STEAMPIPE_INSTALL_DIR:-$HOME/.steampipe}/config/"{aws,gcp,azure,azuread}.spc 2>/dev/null
+    echo "Query engine plugin $plugin_ref installed"
 
     write_connection_config "$plugin_ref"
 }
@@ -600,8 +642,8 @@ run_query_mode() {
 }
 
 setup_compliance_engine() {
-    # The compliance engine is part of the image (installed at build time from bundle.json)
-    [[ -x "$HOME/bin/pp" ]] || handle_error "Compliance engine is not part of this runner image. Use the discovery-runner image from the same Qubiva release as the app."
+    # Downloaded from Turbot at the pinned version (nothing Turbot ships is in this image)
+    install_compliance_engine || handle_error "Failed to download the compliance engine"
     echo "Compliance engine: $(pp --version 2>/dev/null | head -1)"
 }
 
@@ -611,18 +653,21 @@ run_auto_benchmark() {
     timestamp=$(date +%H%M%S)
     local benchmark_output="${OUTPUT_DIR}/benchmark_${BENCHMARK_ID}_${timestamp}.csv"
     
-    # Mods in bundle.json are installed in the image's mods workspace; run from there.
+    # The mod is installed from its official repository at this release's pinned version.
     local mod_repo="${MOD_GITHUB_URL%@*}"
-    local baked_mod
-    baked_mod="$(bundle_get ".mods[\"$mod_repo\"]")"
-    if [[ -z "$baked_mod" || ! -f "$HOME/mods/mod.pp" ]]; then
-        handle_error "Mod $mod_repo is not part of this runner image (see discovery_runner/bundle.json)"
+    local pinned_mod
+    pinned_mod="$(bundle_get ".mods[\"$mod_repo\"]")"
+    [[ -n "$pinned_mod" ]] || handle_error "Mod $mod_repo has no tested version in this release (see discovery_runner/bundle.json)"
+    if [[ "$MOD_GITHUB_URL" == *@* && "${MOD_GITHUB_URL##*@}" != "$pinned_mod" ]]; then
+        echo "WARNING: mod $MOD_GITHUB_URL requested, but this release uses $mod_repo@$pinned_mod; using $pinned_mod"
     fi
-    if [[ "$MOD_GITHUB_URL" == *@* && "${MOD_GITHUB_URL##*@}" != "$baked_mod" ]]; then
-        echo "WARNING: mod $MOD_GITHUB_URL requested, but this release ships $mod_repo@$baked_mod; using $baked_mod"
+    mkdir -p "$HOME/mods" && cd "$HOME/mods" || handle_error "Failed to create the mods workspace"
+    if [[ ! -f mod.pp ]]; then
+        pp mod init < /dev/null 2> /tmp/mod_error || handle_error "Failed to initialize compliance mod workspace: $(cat /tmp/mod_error)"
     fi
-    echo "Using mod $mod_repo@$baked_mod from the image"
-    cd "$HOME/mods" || handle_error "Failed to navigate to the mods workspace"
+    echo "Installing mod $mod_repo@$pinned_mod..."
+    pp mod install "$mod_repo@$pinned_mod" < /dev/null 2> /tmp/mod_error \
+        || handle_error "Failed to install mod $mod_repo@$pinned_mod: $(tail -c 500 /tmp/mod_error)"
 
     # Run the specific benchmark with JSON output
     local FULL_BENCHMARK_ID="${MOD_NAME}.benchmark.${BENCHMARK_ID}"
