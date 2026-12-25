@@ -1,8 +1,12 @@
-FROM debian:bookworm-slim
+# Base image pinned by digest so rebuilds start from the same OS layer.
+# To update: docker buildx imagetools inspect debian:bookworm-slim  (then rerun the compatibility check)
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
-# Install dependencies including AWS CLI prerequisites
+# No cloud CLIs: the query engine plugins talk to AWS, Azure and GCP directly using the
+# credentials in the connection files the runner writes.
 RUN apt-get update -y && \
-    apt-get install -y \
+    apt-get install -y --no-install-recommends \
+    ca-certificates \
     wget \
     less \
     curl \
@@ -11,51 +15,15 @@ RUN apt-get update -y && \
     python3 \
     python3-pip \
     coreutils \
-    apt-transport-https \
-    lsb-release \
-    gnupg \
-    unzip \
     && rm -rf /var/lib/apt/lists/*
-
-# Install AWS CLI
-RUN curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" && \
-    unzip awscliv2.zip && \
-    ./aws/install && \
-    rm -rf aws awscliv2.zip
-
-# Install Azure CLI
-RUN mkdir -p /etc/apt/keyrings && \
-    curl -sLS https://packages.microsoft.com/keys/microsoft.asc | \
-    gpg --dearmor | \
-    tee /etc/apt/keyrings/microsoft.gpg > /dev/null && \
-    chmod go+r /etc/apt/keyrings/microsoft.gpg && \
-    AZ_REPO=$(lsb_release -cs) && \
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ $AZ_REPO main" | \
-    tee /etc/apt/sources.list.d/azure-cli.list && \
-    apt-get update && \
-    apt-get install -y azure-cli && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
-
-# Install Google Cloud SDK
-# (package was renamed google-cloud-sdk -> google-cloud-cli; apt-key is deprecated)
-RUN curl -sLS https://packages.cloud.google.com/apt/doc/apt-key.gpg | \
-    gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg && \
-    echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" | \
-    tee /etc/apt/sources.list.d/google-cloud-sdk.list && \
-    apt-get update -y && \
-    apt-get install -y google-cloud-cli && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
 
 # Postgres driver for run_discovery.py (per-resource-type discovery)
 RUN pip3 install --no-cache-dir --break-system-packages 'psycopg[binary]==3.2.10'
 
 # Create runner user and set up directories with correct permissions
-# /home/steampipe is created so the powerpipe install script can write to it
 RUN useradd -m -s /bin/bash runner && \
-    mkdir -p /workspace /home/steampipe && \
-    chown -R runner:runner /workspace /home/steampipe
+    mkdir -p /workspace && \
+    chown -R runner:runner /workspace
 
 # Switch to runner user
 USER runner

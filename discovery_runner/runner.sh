@@ -17,64 +17,18 @@ if [[ "$POOL_MODE" == "true" ]]; then
 
     mkdir -p "$HOME/bin" "$HOME/output" "$STEAMPIPE_HOME/config"
 
-    # Install query engine binary
-    SP_VER="${QUERY_ENGINE_VERSION:-latest}"
-    if [[ ! -x "$HOME/bin/sp" ]]; then
-        echo "Installing query engine ($SP_VER)..."
-        cd /tmp
-        if [[ "$SP_VER" == "latest" ]]; then
-            curl -fsSL "https://github.com/turbot/steampipe/releases/latest/download/steampipe_linux_amd64.tar.gz" -o steampipe.tar.gz
-        else
-            curl -fsSL "https://github.com/turbot/steampipe/releases/download/${SP_VER}/steampipe_linux_amd64.tar.gz" -o steampipe.tar.gz
-        fi
-        if [[ $? -eq 0 ]]; then
-            tar -xzf steampipe.tar.gz && mv steampipe "$HOME/bin/sp" && chmod +x "$HOME/bin/sp"
-            echo "Query engine installed: $(sp --version 2>/dev/null || echo 'ok')"
-        else
-            echo "Warning: Failed to download query engine"
-        fi
-        rm -f steampipe.tar.gz
-    else
-        echo "Query engine binary already present"
+    # Engines, plugins and mods are part of the image (bundle.json): nothing to install.
+    if [[ ! -x "$HOME/bin/sp" || ! -x "$HOME/bin/pp" || ! -f "$HOME/bundle.json" ]]; then
+        echo "ERROR: this runner image has no built-in query/compliance engines (bundle.json)." \
+             "Use the discovery-runner image from the same Qubiva release as the app." >&2
+        exit 1
     fi
-
-    # Pre-install all cloud plugins (aws, gcp, azure, azuread) — not needed when the
-    # image already contains them (bundle.json)
-    if [[ -f "$HOME/bundle.json" ]]; then
-        echo "Plugins are part of the image (bundle.json), skipping pre-install"
-    else
-        echo "Pre-installing cloud plugins..."
-        for plugin in aws gcp azure; do
-            sp plugin install "$plugin" --progress 2>/dev/null || echo "Warning: Failed to install $plugin plugin"
-        done
-        sp plugin install azuread --progress 2>/dev/null || echo "Warning: Failed to install azuread plugin"
-    fi
+    echo "Engines and plugins are part of the image: $(sp --version 2>/dev/null | head -1), $(pp --version 2>/dev/null | head -1)"
 
     # Remove default .spc files (will be created per-job with actual credentials).
     # The query engine reads $STEAMPIPE_INSTALL_DIR/config.
     rm -f "$STEAMPIPE_INSTALL_DIR/config/aws.spc" "$STEAMPIPE_INSTALL_DIR/config/gcp.spc" \
           "$STEAMPIPE_INSTALL_DIR/config/azure.spc" "$STEAMPIPE_INSTALL_DIR/config/azuread.spc" 2>/dev/null
-
-    # Install compliance engine binary
-    PP_VER="${COMPLIANCE_ENGINE_VERSION:-latest}"
-    if [[ ! -x "$HOME/bin/pp" ]]; then
-        echo "Installing compliance engine ($PP_VER)..."
-        if [[ "$PP_VER" == "latest" ]]; then
-            curl -fsSL https://raw.githubusercontent.com/vijayvat/powerpipe/main/scripts/install.sh | sh 2>/dev/null
-        else
-            curl -fsSL https://raw.githubusercontent.com/vijayvat/powerpipe/main/scripts/install.sh | sh -s "$PP_VER" 2>/dev/null
-        fi
-        local _pp_bin
-        _pp_bin=$(find /tmp /home/steampipe "$HOME" -name "powerpipe" -type f 2>/dev/null | head -1)
-        if [[ -n "$_pp_bin" ]]; then
-            cp "$_pp_bin" "$HOME/bin/pp" && chmod +x "$HOME/bin/pp"
-        elif [[ -x "$HOME/.powerpipe/bin/powerpipe" ]]; then
-            ln -sf "$HOME/.powerpipe/bin/powerpipe" "$HOME/bin/pp"
-        fi
-        echo "Compliance engine installed: $(pp --version 2>/dev/null || echo 'not found')"
-    else
-        echo "Compliance engine binary already present"
-    fi
 
     # Signal readiness
     touch /tmp/pool_ready
@@ -330,47 +284,13 @@ plugin_in_image() {
 }
 
 setup_query_engine() {
-    mkdir -p "$HOME/bin"
-
-    # Skip download if binary already present (e.g., from pool mode pre-install)
-    if [[ -x "$HOME/bin/sp" ]]; then
-        echo "Query engine binary already installed, skipping download"
-    else
-        echo "Installing query engine..."
-        cd /tmp
-
-        if [[ "$QUERY_ENGINE_VERSION" == "latest" ]]; then
-            curl -fsSL "https://github.com/turbot/steampipe/releases/latest/download/steampipe_linux_amd64.tar.gz" -o steampipe.tar.gz 2> /tmp/steampipe_error
-        else
-            curl -fsSL "https://github.com/turbot/steampipe/releases/download/${QUERY_ENGINE_VERSION}/steampipe_linux_amd64.tar.gz" -o steampipe.tar.gz 2> /tmp/steampipe_error
-        fi
-
-        local download_exit=$?
-        if [[ $download_exit -ne 0 ]]; then
-            local error_msg
-            error_msg=$(cat /tmp/steampipe_error)
-            handle_error "Failed to download query engine (exit code: $download_exit, error: $error_msg)"
-        fi
-
-        tar -xzf steampipe.tar.gz 2> /tmp/steampipe_error
-        local extract_exit=$?
-        if [[ $extract_exit -ne 0 ]]; then
-            local error_msg
-            error_msg=$(cat /tmp/steampipe_error)
-            handle_error "Failed to extract query engine (exit code: $extract_exit, error: $error_msg)"
-        fi
-
-        mv steampipe "$HOME/bin/sp"
-        chmod +x "$HOME/bin/sp"
-        rm -f steampipe.tar.gz
-    fi
+    # The query engine is part of the image (installed at build time from bundle.json)
+    [[ -x "$HOME/bin/sp" ]] || handle_error "Query engine is not part of this runner image. Use the discovery-runner image from the same Qubiva release as the app."
+    echo "Query engine: $(sp --version 2>/dev/null | head -1)"
 
     # A version-pinned plugin is only usable when the connection names that version
-    # (plugin = "aws@1.38.2"); plain "aws" refers to the latest install only.
-    local plugin_ref="$CLOUD_PLATFORM"
-    if [[ "$PLUGIN_VERSION" != "latest" ]]; then
-        plugin_ref="$CLOUD_PLATFORM@${PLUGIN_VERSION#v}"
-    fi
+    # (plugin = "aws@1.38.2"); PLUGIN_VERSION is the image's version (see bundle.json).
+    local plugin_ref="$CLOUD_PLATFORM@${PLUGIN_VERSION#v}"
 
     # Azure plugins read credentials from these variables
     if [[ "$CLOUD_PLATFORM" == "azure" ]]; then
@@ -380,64 +300,19 @@ setup_query_engine() {
         export AZURE_TENANT_ID="$ARM_TENANT_ID"
     fi
 
-    # The azuread connection names the image's version when there is one
-    AZUREAD_REF="azuread"
+    # The azuread connection names the image's version
     local baked_azuread
     baked_azuread="$(bundle_get '.plugins.azuread')"
-    [[ -n "$baked_azuread" ]] && AZUREAD_REF="azuread@${baked_azuread#v}"
+    AZUREAD_REF="azuread@${baked_azuread#v}"
 
-    # Install plugin (skipped when the image already contains it)
-    if plugin_in_image "$CLOUD_PLATFORM" "$PLUGIN_VERSION" \
-       && { [[ "$CLOUD_PLATFORM" != "azure" ]] || plugin_in_image azuread "$baked_azuread"; }; then
-        echo "Query engine plugin $plugin_ref is part of the image, skipping install"
-    elif [[ "$PLUGIN_VERSION" == "latest" ]]; then
-        echo "Installing and updating query engine plugin for $CLOUD_PLATFORM..."
-        sp plugin install "$CLOUD_PLATFORM" --progress &> /tmp/plugin_error
-        local install_exit=$?
-        if [[ $install_exit -ne 0 ]]; then
-            local error_msg
-            error_msg=$(cat /tmp/plugin_error)
-            handle_error "Failed to install $CLOUD_PLATFORM plugin (exit code: $install_exit, error: $error_msg)"
-        fi
-        sp plugin update "$CLOUD_PLATFORM" 2> /tmp/plugin_error
-        local update_exit=$?
-        if [[ $update_exit -ne 0 ]]; then
-            local error_msg
-            error_msg=$(cat /tmp/plugin_error)
-            handle_error "Failed to update $CLOUD_PLATFORM plugin (exit code: $update_exit, error: $error_msg)"
-        fi
-
-        # Install azuread if CLOUD_PLATFORM is azure
-        if [[ "$CLOUD_PLATFORM" == "azure" ]]; then
-            sp plugin install azuread --progress &> /tmp/plugin_error
-            local azuread_install_exit=$?
-            if [[ $azuread_install_exit -ne 0 ]]; then
-                local error_msg
-                error_msg=$(cat /tmp/plugin_error)
-                handle_error "Failed to install azuread plugin (exit code: $azuread_install_exit, error: $error_msg)"
-            fi
-        fi
-    else
-        echo "Installing query engine plugin $plugin_ref..."
-        sp plugin install "$plugin_ref" --progress &> /tmp/plugin_error
-        local install_exit=$?
-        if [[ $install_exit -ne 0 ]]; then
-            local error_msg
-            error_msg=$(cat /tmp/plugin_error)
-            handle_error "Failed to install $CLOUD_PLATFORM plugin version $PLUGIN_VERSION (exit code: $install_exit, error: $error_msg)"
-        fi
-
-        # Install azuread if CLOUD_PLATFORM is azure
-        if [[ "$CLOUD_PLATFORM" == "azure" ]]; then
-            sp plugin install azuread --progress &> /tmp/plugin_error
-            local azuread_install_exit=$?
-            if [[ $azuread_install_exit -ne 0 ]]; then
-                local error_msg
-                error_msg=$(cat /tmp/plugin_error)
-                handle_error "Failed to install azuread plugin (exit code: $azuread_install_exit, error: $error_msg)"
-            fi
-        fi
+    # Plugins are part of the image; nothing is downloaded during a job
+    plugin_in_image "$CLOUD_PLATFORM" "$PLUGIN_VERSION" \
+        || handle_error "Query engine plugin $plugin_ref is not part of this runner image"
+    if [[ "$CLOUD_PLATFORM" == "azure" ]]; then
+        plugin_in_image azuread "$baked_azuread" \
+            || handle_error "Query engine plugin $AZUREAD_REF is not part of this runner image"
     fi
+    echo "Query engine plugin $plugin_ref is part of the image"
 
     write_connection_config "$plugin_ref"
 }
@@ -540,6 +415,130 @@ start_query_engine_service() {
     done
 }
 
+# --- Credential pre-check ------------------------------------------------------
+# Before scanning: are the credentials accepted, and do they reach the configured
+# account/subscription/project? Stops the job with a specific reason instead of
+# letting every query fail. Transient errors are retried; an error we can't classify
+# stops the job with the provider's message (a scan we can't trust is worse than none).
+# RUNNER_SKIP_CREDENTIAL_CHECK=true skips it (end-to-end tests with dummy credentials).
+
+# Maps a provider error to "<CATEGORY>|<message for the user>"
+classify_credential_error() {
+    local cloud="$1" e
+    e="$(echo "$2" | tr '[:upper:]' '[:lower:]')"
+    case "$e" in
+        *throttl*|*"rate exceeded"*|*"too many requests"*|*" 429"*|*"timed out"*|*timeout*|*"connection reset"*|*"connection refused"*|*"no such host"*|*"server misbehaving"*|*"temporary failure"*|*"service unavailable"*|*" 503"*|*" 502"*|*" 500"*|*"internal server error"*|*"tls handshake"*|*"unexpected eof"*|*"network is unreachable"*|*"request send failed"*|*"dial tcp"*|*"dial udp"*|*"no route to host"*)
+            echo "TRANSIENT|Could not reach the $cloud API (network, throttling or a provider outage)"; return ;;
+    esac
+    case "$cloud" in
+        aws) case "$e" in
+            *invalidclienttokenid*|*unrecognizedclient*|*authfailure*|*"security token included in the request is invalid"*)
+                echo "CREDENTIALS_REJECTED|AWS rejected the access key (unknown, deleted or deactivated key)" ;;
+            *expiredtoken*|*"token has expired"*)
+                echo "CREDENTIALS_EXPIRED|The AWS session token has expired" ;;
+            *signaturedoesnotmatch*)
+                echo "CREDENTIALS_REJECTED|AWS rejected the request signature: usually a wrong secret access key (or the runner's clock is off)" ;;
+            *requestexpired*|*requesttimetooskewed*|*"signature expired"*)
+                echo "CONFIGURATION_INVALID|AWS rejected the request time: the runner's clock is out of sync" ;;
+            *accessdenied*|*"not authorized"*)
+                echo "TARGET_ACCESS_DENIED|AWS accepted the key but denied access" ;;
+            *) echo "INDETERMINATE|Could not verify the AWS credentials" ;;
+            esac ;;
+        azure) case "$e" in
+            *aadsts7000215*) echo "CREDENTIALS_REJECTED|Azure rejected the client secret (wrong secret value)" ;;
+            *aadsts7000222*) echo "CREDENTIALS_EXPIRED|The Azure client secret has expired" ;;
+            *aadsts700016*)  echo "CONFIGURATION_INVALID|The Azure application (client ID) was not found in this tenant" ;;
+            *aadsts7000112*|*aadsts700024*) echo "IDENTITY_DISABLED|The Azure application or its service principal is disabled" ;;
+            *aadsts90002*|*aadsts900023*) echo "CONFIGURATION_INVALID|The Azure tenant ID is wrong or the tenant does not exist" ;;
+            *aadsts53003*)   echo "AUTHENTICATION_POLICY_BLOCKED|An Entra ID Conditional Access policy blocked this service principal from signing in" ;;
+            *aadsts65001*)   echo "CONFIGURATION_INVALID|Admin consent is missing for this application" ;;
+            *aadsts700038*|*aadsts900021*) echo "CONFIGURATION_INVALID|The Azure client ID is not a valid application identifier" ;;
+            *aadsts*)        echo "CREDENTIALS_REJECTED|Azure sign-in failed for this service principal" ;;
+            *subscriptionnotfound*|*invalidsubscriptionid*) echo "TARGET_MISMATCH|The Azure subscription was not found or is not visible to this service principal" ;;
+            *authorizationfailed*) echo "TARGET_ACCESS_DENIED|The service principal signed in but has no access to the subscription (assign the Reader role)" ;;
+            *) echo "INDETERMINATE|Could not verify the Azure credentials" ;;
+            esac ;;
+        gcp) case "$e" in
+            *service_disabled*|*"has not been used in project"*|*"api has not been used"*|*"it is disabled"*)
+                echo "API_DISABLED|The Cloud Resource Manager API is not enabled in the project, so the project could not be verified" ;;
+            *"reasonable timeframe"*|*"iat and exp"*) echo "CONFIGURATION_INVALID|Google rejected the key's signed token time: the runner's clock is out of sync" ;;
+            *invalid_grant*|*"invalid jwt signature"*|*"private key"*|*"invalid_client"*|*"unauthorized_client"*)
+                echo "CREDENTIALS_REJECTED|Google rejected the service-account key (wrong, deleted or disabled key)" ;;
+            *"account not found"*|*"service account"*"disabled"*) echo "IDENTITY_DISABLED|The GCP service account is disabled or deleted" ;;
+            *user_project_denied*) echo "CONFIGURATION_INVALID|The GCP quota project is invalid or not accessible" ;;
+            *vpc*service*controls*|*"request is prohibited by organization's policy"*) echo "SECURITY_PERIMETER_DENIED|A VPC Service Controls perimeter or organization policy blocked access" ;;
+            *permission_denied*|*"permission denied"*|*" 403"*) echo "TARGET_ACCESS_DENIED|The service account authenticated but cannot read the project (grant the Viewer role)" ;;
+            *not_found*|*"not found"*) echo "TARGET_MISMATCH|The GCP project was not found or is not visible to this service account" ;;
+            *) echo "INDETERMINATE|Could not verify the GCP credentials" ;;
+            esac ;;
+    esac
+}
+
+credential_preflight() {
+    if [[ "$RUNNER_SKIP_CREDENTIAL_CHECK" == "true" ]]; then
+        echo "Credential check skipped (RUNNER_SKIP_CREDENTIAL_CHECK=true)"
+        return 0
+    fi
+
+    local sql expected field
+    case "$CLOUD_PLATFORM" in
+        aws)   sql="select account_id from aws_sts_caller_identity"; field="account_id" ;;   # needs no IAM permission
+        azure) sql="select subscription_id, state from azure_subscription"; field="subscription_id" ;;
+        gcp)   sql="select project_id from gcp_project"; field="project_id" ;;
+    esac
+    expected="$(echo "$CLOUD_ACCOUNT_ID" | tr '[:upper:]' '[:lower:]')"
+
+    echo "Checking $CLOUD_PLATFORM credentials..."
+    local attempt out err rc verdict category message
+    for attempt in 1 2 3; do
+        # Plugins retry unreachable endpoints internally for a long time; bound each attempt.
+        out="$(timeout 120 sp query "$sql" --output json 2> /tmp/preflight_error)"; rc=$?
+        err="$(tail -c 1500 /tmp/preflight_error)"
+        [[ $rc -eq 124 ]] && err="request timed out after 120s. $err"
+        if [[ $rc -eq 0 ]]; then
+            local got
+            got="$(echo "$out" | jq -r ".rows[0].$field // empty" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+            if [[ -z "$got" ]]; then
+                handle_error "Credential check: the credentials were accepted but the $CLOUD_PLATFORM account/subscription/project could not be read (no result). Check the configured ID and the scanning identity's access."
+            fi
+            # Compare only when the configured ID has the cloud's own format (it may be a
+            # free-form label for AWS): 12-digit AWS account, Azure subscription GUID, GCP project.
+            local comparable=false
+            case "$CLOUD_PLATFORM" in
+                aws)   [[ "$expected" =~ ^[0-9]{12}$ ]] && comparable=true ;;
+                azure) [[ "$expected" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && comparable=true ;;
+                gcp)   [[ -n "$expected" ]] && comparable=true ;;
+            esac
+            if [[ "$comparable" == true && "$got" != "$expected" ]]; then
+                handle_error "Credential check: these credentials belong to $CLOUD_PLATFORM account/subscription/project '$got', but this cloud account is configured as '$CLOUD_ACCOUNT_ID'"
+            elif [[ "$comparable" != true ]]; then
+                echo "Credential check: configured ID '$CLOUD_ACCOUNT_ID' is not a $CLOUD_PLATFORM account number; skipping the account match"
+            fi
+            if [[ "$CLOUD_PLATFORM" == "azure" ]]; then
+                local state
+                state="$(echo "$out" | jq -r '.rows[0].state // empty' 2>/dev/null)"
+                [[ -n "$state" && "$state" != "Enabled" ]] && echo "WARNING: Azure subscription state is '$state'; some resources may not be readable"
+            fi
+            echo "Credentials OK: $CLOUD_PLATFORM $field = $got"
+            return 0
+        fi
+        verdict="$(classify_credential_error "$CLOUD_PLATFORM" "$err")"
+        category="${verdict%%|*}"; message="${verdict#*|}"
+        if [[ "$category" == "TRANSIENT" && $attempt -lt 3 ]]; then
+            echo "Credential check: $message; retrying in $((attempt * 10))s..."
+            sleep $((attempt * 10))
+            continue
+        fi
+        break
+    done
+
+    if [[ "$category" == "API_DISABLED" ]]; then
+        echo "WARNING: credential check: $message. Continuing; tables that need it will be reported as skipped."
+        return 0
+    fi
+    handle_error "Credential check failed [$category]: $message. Provider error: $(echo "$err" | tr '\n' ' ' | cut -c1-600)"
+}
+
 setup_repository() {
     if [[ -n "$GITHUB_REPO_URL" ]]; then
         echo "Cloning GitHub repository: $GITHUB_REPO_URL"
@@ -601,37 +600,9 @@ run_query_mode() {
 }
 
 setup_compliance_engine() {
-    # Skip download if binary already present (e.g., from pool mode pre-install)
-    if [[ -x "$HOME/bin/pp" ]]; then
-        echo "Compliance engine binary already installed, skipping download"
-        return 0
-    fi
-
-    echo "Installing compliance engine..."
-
-    if [[ "$COMPLIANCE_ENGINE_VERSION" == "latest" ]]; then
-        curl -fsSL https://raw.githubusercontent.com/vijayvat/powerpipe/main/scripts/install.sh \
-        | sh 2> /tmp/powerpipe_error
-    else
-        curl -fsSL https://raw.githubusercontent.com/vijayvat/powerpipe/main/scripts/install.sh \
-        | sh -s "$COMPLIANCE_ENGINE_VERSION" 2> /tmp/powerpipe_error
-    fi
-
-    # Find the downloaded binary — install script may place it in /tmp or ~/.powerpipe/bin/
-    local pp_bin
-    pp_bin=$(find /tmp /home/steampipe "$HOME" -name "powerpipe" -type f 2>/dev/null | head -1)
-    if [[ -n "$pp_bin" ]]; then
-        cp "$pp_bin" "$HOME/bin/pp"
-        chmod +x "$HOME/bin/pp"
-        echo "Compliance engine installed successfully to $HOME/bin"
-    elif [[ -x "$HOME/.powerpipe/bin/powerpipe" ]]; then
-        ln -sf "$HOME/.powerpipe/bin/powerpipe" "$HOME/bin/pp"
-        echo "Compliance engine linked from ~/.powerpipe/bin"
-    else
-        local error_msg
-        error_msg=$(cat /tmp/powerpipe_error 2>/dev/null || echo "binary not found after install")
-        handle_error "Failed to find downloaded compliance engine binary: $error_msg"
-    fi
+    # The compliance engine is part of the image (installed at build time from bundle.json)
+    [[ -x "$HOME/bin/pp" ]] || handle_error "Compliance engine is not part of this runner image. Use the discovery-runner image from the same Qubiva release as the app."
+    echo "Compliance engine: $(pp --version 2>/dev/null | head -1)"
 }
 
 run_auto_benchmark() {
@@ -644,37 +615,14 @@ run_auto_benchmark() {
     local mod_repo="${MOD_GITHUB_URL%@*}"
     local baked_mod
     baked_mod="$(bundle_get ".mods[\"$mod_repo\"]")"
-    if [[ -n "$baked_mod" && -f "$HOME/mods/mod.pp" ]]; then
-        if [[ "$MOD_GITHUB_URL" == *@* && "${MOD_GITHUB_URL##*@}" != "$baked_mod" ]]; then
-            echo "WARNING: mod $MOD_GITHUB_URL requested, but this release ships $mod_repo@$baked_mod; using $baked_mod"
-        fi
-        echo "Using mod $mod_repo@$baked_mod from the image"
-        cd "$HOME/mods" || handle_error "Failed to navigate to the mods workspace"
-    else
-        if ! mkdir -p dashboards; then
-            handle_error "Failed to create dashboards directory"
-        fi
-
-        cd dashboards || handle_error "Failed to navigate to dashboards directory"
-
-        pp mod init 2> /tmp/mod_error
-        local init_exit=$?
-        if [[ $init_exit -ne 0 ]]; then
-            local error_msg
-            error_msg=$(cat /tmp/mod_error)
-            handle_error "Failed to initialize compliance mod (exit code: $init_exit, error: $error_msg)"
-        fi
-
-        # Install mod from provided GitHub URL
-        echo "Installing mod from: $MOD_GITHUB_URL"
-        pp mod install "$MOD_GITHUB_URL" 2> /tmp/mod_error
-        local mod_install_exit=$?
-        if [[ $mod_install_exit -ne 0 ]]; then
-            local error_msg
-            error_msg=$(cat /tmp/mod_error)
-            handle_error "Failed to install mod from $MOD_GITHUB_URL (exit code: $mod_install_exit, error: $error_msg)"
-        fi
+    if [[ -z "$baked_mod" || ! -f "$HOME/mods/mod.pp" ]]; then
+        handle_error "Mod $mod_repo is not part of this runner image (see discovery_runner/bundle.json)"
     fi
+    if [[ "$MOD_GITHUB_URL" == *@* && "${MOD_GITHUB_URL##*@}" != "$baked_mod" ]]; then
+        echo "WARNING: mod $MOD_GITHUB_URL requested, but this release ships $mod_repo@$baked_mod; using $baked_mod"
+    fi
+    echo "Using mod $mod_repo@$baked_mod from the image"
+    cd "$HOME/mods" || handle_error "Failed to navigate to the mods workspace"
 
     # Run the specific benchmark with JSON output
     local FULL_BENCHMARK_ID="${MOD_NAME}.benchmark.${BENCHMARK_ID}"
@@ -947,30 +895,14 @@ main() {
                 handle_error "Invalid or incomplete GCP credentials JSON"
             fi
             
+            [[ -n "$CLOUD_ACCOUNT_ID" ]] || handle_error "CLOUD_ACCOUNT_ID is required but not set"
+
+            # The gcp connection names the project and this key file explicitly
+            # (write_connection_config). The environment variables are the plugin's
+            # documented fallbacks; no Google Cloud CLI is involved.
             export GOOGLE_APPLICATION_CREDENTIALS="$GOOGLE_CREDENTIALS_FILE"
+            export CLOUDSDK_CORE_PROJECT="$CLOUD_ACCOUNT_ID"
             echo "GCP credentials configured successfully"
-
-            # Activate service account first
-            echo "Activating GCP service account..."
-            gcloud auth activate-service-account --key-file="$GOOGLE_CREDENTIALS_FILE" --quiet 2> /tmp/gcp_error
-            if [[ $? -ne 0 ]]; then
-                local error_msg
-                error_msg=$(cat /tmp/gcp_error)
-                handle_error "Failed to activate service account (error: $error_msg)"
-            fi
-
-            # Set GCP project non-interactively if provided
-            if [[ -n "$CLOUD_ACCOUNT_ID" ]]; then
-                echo "Setting GCP project to: $CLOUD_ACCOUNT_ID"
-                gcloud config set project "$CLOUD_ACCOUNT_ID" --quiet 2> /tmp/gcp_error
-                if [[ $? -ne 0 ]]; then
-                    local error_msg
-                    error_msg=$(cat /tmp/gcp_error)
-                    handle_error "Failed to set GCP project (error: $error_msg)"
-                fi
-            else
-                handle_error "CLOUD_ACCOUNT_ID is required but not set"
-            fi
         else
             handle_error "GCP credentials are required but GOOGLE_APPLICATION_CREDENTIALS_B64 is not set"
         fi
@@ -995,6 +927,7 @@ main() {
     # Setup query engine and repository
     setup_query_engine
     start_query_engine_service
+    credential_preflight
     setup_repository
 
     # Execute based on RUN_TYPE

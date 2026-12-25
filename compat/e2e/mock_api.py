@@ -19,6 +19,7 @@ CLOUD = os.environ.get("MOCK_CLOUD", "aws")
 TYPES = {
     "aws": ["aws_s3_bucket", "aws_ec2_instance", "aws_iam_role", "aws_table_that_does_not_exist"],
     "azure": ["azure_storage_account", "azure_compute_virtual_machine", "azure_table_that_does_not_exist"],
+    "gcp": ["gcp_storage_bucket", "gcp_compute_instance", "gcp_table_that_does_not_exist"],
 }[CLOUD]
 queries = discovery_query.build_table_queries(CLOUD, TYPES)
 # One row that needs no cloud access, so a successful result can be checked end to end

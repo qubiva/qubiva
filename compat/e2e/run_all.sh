@@ -6,7 +6,7 @@ set -u
 IMAGE="$1"
 OUT="$2"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-CASES="discovery-aws discovery-azure discovery-legacy-config benchmark-auto benchmark-custom"
+CASES="discovery-aws discovery-azure discovery-gcp discovery-legacy-config benchmark-auto benchmark-custom preflight-aws preflight-azure preflight-gcp credential-classifier"
 findings="[]"
 passed=0
 for c in $CASES; do
