@@ -484,8 +484,14 @@ start_query_engine_service() {
     local max_start_attempts=2
     local start_attempt=1
 
+    # Jobs only query their own database, so it listens on localhost only, with a
+    # random password per job (the image's built-in database would otherwise share
+    # one password across every install).
+    local db_password
+    db_password="$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+
     while [[ $start_attempt -le $max_start_attempts ]]; do
-        sp service start 2> /tmp/service_error
+        sp service start --database-listen local --database-password "$db_password" 2> /tmp/service_error
         local service_start_exit=$?
 
         if [[ $service_start_exit -eq 0 ]]; then

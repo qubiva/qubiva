@@ -7,6 +7,7 @@ Queries are executed via asyncpg connecting to the query engine's PostgreSQL wir
 import asyncio
 import logging
 import os
+import secrets
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -44,6 +45,10 @@ class SessionPod:
     error_message: Optional[str] = None
     user: Optional[str] = None
     connected_accounts: Dict[str, str] = field(default_factory=dict)  # account_id -> platform
+    # Per-pod database password: the pod's query engine listens on the cluster network,
+    # so it must not use a well-known password. Kept in memory only (pods left over
+    # from a previous app instance are deleted at startup).
+    db_password: str = field(default_factory=lambda: secrets.token_urlsafe(24))
 
 
 class QuerySessionManager:
@@ -51,7 +56,6 @@ class QuerySessionManager:
 
     QUERY_ENGINE_PG_PORT = 9193
     QUERY_ENGINE_PG_USER = "steampipe"
-    QUERY_ENGINE_PG_PASSWORD = "steampipe"
     QUERY_ENGINE_PG_DATABASE = "steampipe"
 
     def __init__(self, project_manager, config_manager):
@@ -198,14 +202,7 @@ class QuerySessionManager:
             # Build env vars — install all plugins since we don't know the platform yet
             env_vars = self._build_pod_env_vars_lazy(cloud_platform=None)
 
-            # Create pod with pool label
-            pod = self._build_pod_spec(pod_name, env_vars, pool=True)
-            self.core_v1.create_namespaced_pod(
-                namespace=self.namespace, body=pod
-            )
-            logger.info("Created pool pod: %s", pod_name)
-
-            # Track in pool with a placeholder SessionPod
+            # Track in pool with a placeholder SessionPod (it holds the pod's password)
             session = SessionPod(
                 conversation_id=f"pool-{pool_id}",
                 pod_name=pod_name,
@@ -213,6 +210,13 @@ class QuerySessionManager:
                 cloud_platform=None,
                 status="starting",
             )
+
+            # Create pod with pool label
+            pod = self._build_pod_spec(pod_name, env_vars, session.db_password, pool=True)
+            self.core_v1.create_namespaced_pod(
+                namespace=self.namespace, body=pod
+            )
+            logger.info("Created pool pod: %s", pod_name)
             self._pool[pod_name] = session
 
             # Wait for readiness in background
@@ -464,7 +468,7 @@ class QuerySessionManager:
             env_vars = self._build_pod_env_vars_lazy(cloud_platform)
 
             # Create the K8s pod
-            pod = self._build_pod_spec(pod_name, env_vars)
+            pod = self._build_pod_spec(pod_name, env_vars, session.db_password)
             self.core_v1.create_namespaced_pod(
                 namespace=self.namespace, body=pod
             )
@@ -588,7 +592,7 @@ class QuerySessionManager:
         self, platform: str, conn_name: str, env_vars: dict
     ) -> str:
         """Build an .spc connection block for a single account."""
-        plugin = platform  # aws, gcp, azure
+        plugin = self._plugin_ref(platform)
         lines = [f'connection "{conn_name}" {{', f'  plugin = "{plugin}"']
 
         if platform == "aws":
@@ -637,20 +641,23 @@ class QuerySessionManager:
     async def _ensure_plugin_installed(
         self, conversation_id: str, platform: str
     ):
-        """Install a query engine plugin in the pod if not already present."""
+        """Install a query engine plugin in the pod if not already present.
+
+        Checks for the exact version the connection files name (plugin = "aws@1.38.2"):
+        a different installed version would not satisfy that connection. Runner images
+        built with bundle.json already contain it, so nothing is installed there.
+        """
+        install_cmd = self._plugin_ref(platform)
+        plugin_dir = install_cmd if "@" in install_cmd else f"{install_cmd}@latest"
         check = await self.exec_in_pod(
             conversation_id,
             ["/bin/sh", "-c",
-             f"ls /home/runner/plugins/hub.steampipe.io/plugins/turbot/{platform}* 2>/dev/null && echo INSTALLED || echo MISSING"],
+             f"test -d /home/runner/plugins/hub.steampipe.io/plugins/turbot/{plugin_dir} && echo INSTALLED || echo MISSING"],
             timeout=10,
         )
         output = check.get("output", "")
         if "INSTALLED" in output:
             return  # Already installed
-
-        versions = self._get_query_engine_versions(platform)
-        pl_version = versions.get("plugin_version", "latest")
-        install_cmd = f"{platform}@{pl_version}" if pl_version != "latest" else platform
 
         logger.info("Installing %s plugin in session pod", platform)
         await self.exec_in_pod(
@@ -695,7 +702,7 @@ class QuerySessionManager:
             conns_str = ", ".join(f'"{c}"' for c in conn_names)
             spc_content = (
                 f'connection "{platform}" {{\n'
-                f'  plugin      = "{platform}"\n'
+                f'  plugin      = "{self._plugin_ref(platform)}"\n'
                 f'  type        = "aggregator"\n'
                 f'  connections = [{conns_str}]\n'
                 f'}}'
@@ -705,7 +712,7 @@ class QuerySessionManager:
             agg_all_path = f"/home/runner/config/{platform}_all.spc"
             agg_all_spc = (
                 f'connection "{platform}_all" {{\n'
-                f'  plugin      = "{platform}"\n'
+                f'  plugin      = "{self._plugin_ref(platform)}"\n'
                 f'  type        = "aggregator"\n'
                 f'  connections = [{conns_str}]\n'
                 f'}}'
@@ -726,12 +733,18 @@ class QuerySessionManager:
         # The file watcher is unreliable — a restart guarantees the new
         # connections are loaded before the next query.
         logger.info("Restarting query service in pod %s", session.pod_name)
+        # A restart issued soon after the service started (connections still loading)
+        # can leave no service running (seen on query engine v2.1 and v2.6), so check
+        # and start it again with the same settings if needed.
         restart_result = await self.exec_in_pod(
             conversation_id,
             ["/bin/sh", "-c",
              "export HOME=/home/runner && export PATH=/home/runner/bin:$PATH && "
-             "sp service restart --force 2>&1"],
-            timeout=30,
+             "sp service restart --force 2>&1; "
+             "sp service status 2>/dev/null | grep -q 'is running' || "
+             "sp service start --database-port 9193 --database-listen network "
+             "--database-password \"$QUERY_ENGINE_DB_PASSWORD\" 2>&1"],
+            timeout=60,
         )
         if "error" in restart_result:
             logger.error("Query service restart failed in pod %s: %s", session.pod_name, restart_result["error"])
@@ -761,6 +774,14 @@ class QuerySessionManager:
             {"account_id": aid, "platform": p}
             for aid, p in session.connected_accounts.items()
         ]
+
+    def _plugin_ref(self, platform: str) -> str:
+        """Plugin reference for connection files and installs: "aws@1.38.2" when the
+        version is pinned (a pinned install is only usable under that name), else "aws".
+        The pinned versions match the runner image's bundle.json (the compatibility
+        check enforces it)."""
+        version = self._get_query_engine_versions(platform).get("plugin_version", "latest")
+        return f"{platform}@{str(version).lstrip('v')}" if version and version != "latest" else platform
 
     def _get_query_engine_versions(self, cloud_platform: str) -> dict:
         """Get query engine/plugin versions from app config.
@@ -810,11 +831,13 @@ class QuerySessionManager:
         self,
         pod_name: str,
         env_vars: List[k8s_client.V1EnvVar],
+        db_password: str,
         pool: bool = False,
     ) -> k8s_client.V1Pod:
         """Build the K8s Pod spec for a cloud query session.
 
         Args:
+            db_password: password the pod's query engine database is started with.
             pool: If True, adds pool=true label for pool management.
         """
         container = k8s_client.V1Container(
@@ -824,7 +847,7 @@ class QuerySessionManager:
             # Override the runner's default entrypoint to start in service mode
             command=["/bin/sh", "-c"],
             args=[self._session_entrypoint_script()],
-            env=env_vars,
+            env=env_vars + [k8s_client.V1EnvVar(name="QUERY_ENGINE_DB_PASSWORD", value=db_password)],
             ports=[
                 k8s_client.V1ContainerPort(
                     container_port=self.QUERY_ENGINE_PG_PORT,
@@ -896,6 +919,16 @@ PLATFORM="${CLOUD_PLATFORM:-aws}"
 SP_VERSION="${QUERY_ENGINE_VERSION:-latest}"
 PL_VERSION="${PLUGIN_VERSION:-latest}"
 
+if [ -z "$QUERY_ENGINE_DB_PASSWORD" ]; then
+    echo "QUERY_ENGINE_DB_PASSWORD is not set" >&2
+    exit 1
+fi
+
+# Runner images built with bundle.json already contain the query engine and plugins
+if [ -x "$HOME/bin/sp" ] && [ -f "$HOME/bundle.json" ]; then
+    echo "Query engine and plugins are part of the image, skipping install"
+    PLATFORM="none"
+else
 # Download and install query engine binary
 echo "Installing query engine ${SP_VERSION}..."
 mkdir -p "$HOME/bin"
@@ -909,10 +942,13 @@ tar -xzf steampipe.tar.gz
 mv steampipe "$HOME/bin/sp"
 chmod +x "$HOME/bin/sp"
 rm -f steampipe.tar.gz
+fi
 cd "$HOME"
 
 # Install plugin(s) — pre-install so connect_account is fast
-if [ "$PLATFORM" = "all" ]; then
+if [ "$PLATFORM" = "none" ]; then
+    :
+elif [ "$PLATFORM" = "all" ]; then
     echo "Installing all cloud plugins..."
     for p in aws gcp azure; do
         sp plugin install "$p" 2>&1 || echo "Warning: Failed to install $p plugin"
@@ -938,7 +974,7 @@ echo "Cleaned up default plugin .spc files"
 
 # Start query service in database mode — no connections yet
 echo "Starting query service on port 9193 (lazy connect mode)..."
-sp service start --database-port 9193 --database-listen network --database-password steampipe
+sp service start --database-port 9193 --database-listen network --database-password "$QUERY_ENGINE_DB_PASSWORD"
 
 echo "Query session ready on port 9193 (no connections — use connect_account)"
 
@@ -1105,7 +1141,7 @@ while true; do sleep 60; done
             host=session.pod_ip,
             port=self.QUERY_ENGINE_PG_PORT,
             user=self.QUERY_ENGINE_PG_USER,
-            password=self.QUERY_ENGINE_PG_PASSWORD,
+            password=session.db_password,
             database=self.QUERY_ENGINE_PG_DATABASE,
         )
         self._connections[conversation_id] = conn
