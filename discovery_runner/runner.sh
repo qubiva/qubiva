@@ -45,8 +45,10 @@ if [[ "$POOL_MODE" == "true" ]]; then
     done
     sp plugin install azuread --progress 2>/dev/null || echo "Warning: Failed to install azuread plugin"
 
-    # Remove default .spc files (will be created per-job with actual credentials)
-    rm -f "$STEAMPIPE_HOME/config/aws.spc" "$STEAMPIPE_HOME/config/gcp.spc" "$STEAMPIPE_HOME/config/azure.spc" 2>/dev/null
+    # Remove default .spc files (will be created per-job with actual credentials).
+    # The query engine reads $STEAMPIPE_INSTALL_DIR/config.
+    rm -f "$STEAMPIPE_INSTALL_DIR/config/aws.spc" "$STEAMPIPE_INSTALL_DIR/config/gcp.spc" \
+          "$STEAMPIPE_INSTALL_DIR/config/azure.spc" "$STEAMPIPE_INSTALL_DIR/config/azuread.spc" 2>/dev/null
 
     # Install compliance engine binary
     PP_VER="${COMPLIANCE_ENGINE_VERSION:-latest}"
@@ -337,58 +339,12 @@ setup_query_engine() {
         plugin_ref="$CLOUD_PLATFORM@${PLUGIN_VERSION#v}"
     fi
 
-    # Create plugin configuration
-    if [[ "$CLOUD_PLATFORM" == "aws" ]]; then
-        echo "Creating AWS plugin configuration..."
-        if ! mkdir -p "$STEAMPIPE_HOME/config"; then
-            handle_error "Failed to create query engine config directory"
-        fi
-        
-        cat > "$STEAMPIPE_HOME/config/aws.spc" << EOF
-connection "aws" {
-    plugin = "$plugin_ref"
-    regions = ["$AWS_REGION"]
-}
-EOF
-        
-        if [[ $? -ne 0 ]]; then
-            handle_error "Failed to create AWS plugin configuration file"
-        fi
-    elif [[ "$CLOUD_PLATFORM" == "azure" ]]; then
-        echo "Creating Azure plugin configuration..."
-        if ! mkdir -p "$STEAMPIPE_HOME/config"; then
-            handle_error "Failed to create query engine config directory"
-        fi
-        cat > "$STEAMPIPE_HOME/config/azure.spc" << EOF
-connection "azure" {
-    plugin = "$plugin_ref"
-}
-EOF
+    # Azure plugins read credentials from these variables
+    if [[ "$CLOUD_PLATFORM" == "azure" ]]; then
         export AZURE_SUBSCRIPTION_ID="$CLOUD_ACCOUNT_ID"
         export AZURE_CLIENT_ID="$ARM_CLIENT_ID"
         export AZURE_CLIENT_SECRET="$ARM_CLIENT_SECRET"
         export AZURE_TENANT_ID="$ARM_TENANT_ID"
-
-        if [[ $? -ne 0 ]]; then
-            handle_error "Failed to create Azure plugin configuration file"
-        fi
-    elif [[ "$CLOUD_PLATFORM" == "gcp" ]]; then
-        echo "Creating GCP plugin configuration..."
-        if ! mkdir -p "$STEAMPIPE_HOME/config"; then
-            handle_error "Failed to create query engine config directory"
-        fi
-        
-        cat > ~/.steampipe/config/gcp.spc << EOF
-connection "gcp" {
-    plugin = "$plugin_ref"
-    project = "$CLOUD_ACCOUNT_ID"
-    credentials = "$GOOGLE_CREDENTIALS_FILE"
-}
-EOF
-        
-        if [[ $? -ne 0 ]]; then
-            handle_error "Failed to create GCP plugin configuration file"
-        fi
     fi
 
     # Install plugin
@@ -438,6 +394,45 @@ EOF
                 handle_error "Failed to install azuread plugin (exit code: $azuread_install_exit, error: $error_msg)"
             fi
         fi
+    fi
+
+    write_connection_config "$plugin_ref"
+}
+
+# Connection files go where the query engine reads them: $STEAMPIPE_INSTALL_DIR/config
+# (v2 no longer reads $STEAMPIPE_HOME/config). Written after plugin install, so the
+# default file a plugin install creates can't replace ours, and so the connection
+# doesn't depend on that install having happened in this container.
+write_connection_config() {
+    local plugin_ref="$1"
+    local config_dir="${STEAMPIPE_INSTALL_DIR:-$HOME/.steampipe}/config"
+    mkdir -p "$config_dir" || handle_error "Failed to create query engine config directory $config_dir"
+
+    if [[ "$CLOUD_PLATFORM" == "aws" ]]; then
+        echo "Creating AWS plugin configuration..."
+        # The app sends AWS_DEFAULT_REGION; with no region the plugin uses its default.
+        local region="${AWS_DEFAULT_REGION:-$AWS_REGION}"
+        {
+            echo 'connection "aws" {'
+            echo "    plugin = \"$plugin_ref\""
+            [[ -n "$region" ]] && echo "    regions = [\"$region\"]"
+            echo '}'
+        } > "$config_dir/aws.spc" || handle_error "Failed to create AWS plugin configuration file"
+    elif [[ "$CLOUD_PLATFORM" == "azure" ]]; then
+        echo "Creating Azure plugin configuration..."
+        printf 'connection "azure" {\n    plugin = "%s"\n}\n' "$plugin_ref" > "$config_dir/azure.spc" \
+            || handle_error "Failed to create Azure plugin configuration file"
+        printf 'connection "azuread" {\n    plugin = "azuread"\n}\n' > "$config_dir/azuread.spc" \
+            || handle_error "Failed to create Azure AD plugin configuration file"
+    elif [[ "$CLOUD_PLATFORM" == "gcp" ]]; then
+        echo "Creating GCP plugin configuration..."
+        {
+            echo 'connection "gcp" {'
+            echo "    plugin = \"$plugin_ref\""
+            [[ -n "$CLOUD_ACCOUNT_ID" ]] && echo "    project = \"$CLOUD_ACCOUNT_ID\""
+            [[ -n "$GOOGLE_CREDENTIALS_FILE" ]] && echo "    credentials = \"$GOOGLE_CREDENTIALS_FILE\""
+            echo '}'
+        } > "$config_dir/gcp.spc" || handle_error "Failed to create GCP plugin configuration file"
     fi
 }
 
