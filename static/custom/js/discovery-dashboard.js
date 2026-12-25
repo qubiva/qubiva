@@ -76,6 +76,8 @@ function renderDashboard(data) {
 
     populateSummary(data.summary, data.discovered_at);
 
+    populateSkipped(data.summary);
+
     if (data.insights && data.insights.recommendations && data.insights.recommendations.length > 0) {
         populateInsights(data.insights);
     }
@@ -121,6 +123,36 @@ function populateSummary(summary, discoveredAt) {
     }
 
     $('#summary-date').text(timeAgo);
+}
+
+/**
+ * Resource types the last discovery could not scan, and why cost data is missing.
+ * All values are inserted with .text() (never as HTML).
+ */
+function populateSkipped(summary) {
+    const skipped = summary.skipped_resource_types || [];
+    const body = $('#skipped-table-body').empty();
+    if (skipped.length > 0) {
+        $('#skipped-title').text(
+            skipped.length + ' resource type' + (skipped.length === 1 ? '' : 's') + ' could not be scanned'
+        );
+        skipped.forEach(function(item) {
+            const row = $('<tr>');
+            row.append($('<td>').append($('<code>').text(item.resource_type || '')));
+            row.append($('<td>').text(item.reason || ''));
+            row.append($('<td>').addClass('text-muted small').text(item.error || ''));
+            body.append(row);
+        });
+        $('#skipped-section').show();
+    } else {
+        $('#skipped-section').hide();
+    }
+
+    if (summary.cost_status) {
+        $('#summary-cost-note').attr('title', summary.cost_status).show();
+    } else {
+        $('#summary-cost-note').attr('title', '').hide();
+    }
 }
 
 /**

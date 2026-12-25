@@ -243,6 +243,24 @@ class DiscoveryDashboard:
             'compliance_pct': round((tagged_count / total_resources * 100), 1) if total_resources > 0 else 0
         }
 
+        # Resource types the runner could not scan (per-type discovery records them)
+        skipped_resource_types = [
+            {
+                'resource_type': f.get('resource_type', 'unknown'),
+                'reason': self._failure_reason(f.get('error', '')),
+                'error': (f.get('error') or '')[:300],
+            }
+            for f in discovery_data.get('resources', {}).get('failed', []) or []
+        ]
+
+        # Why there is no cost data, if there is none
+        costs_section = discovery_data.get('costs', {}) or {}
+        cost_status = None
+        if costs_section.get('note'):
+            cost_status = costs_section['note']
+        elif costs_section.get('error'):
+            cost_status = f"Cost data could not be retrieved: {self._failure_reason(costs_section['error'])}"
+
         return {
             "request_id": request_id,
             "discovered_at": discovered_at or discovery_data.get('discovered_at', datetime.utcnow().isoformat()),
@@ -253,11 +271,31 @@ class DiscoveryDashboard:
                 "by_type": resource_summary,
                 "by_region": resources_by_region,
                 "by_service_cost": cost_by_service,
-                "tagging": tagging_compliance
+                "tagging": tagging_compliance,
+                "skipped_resource_types": skipped_resource_types,
+                "cost_status": cost_status
             },
             "resources": resources,
             "resources_by_type": resources_by_type
         }
+
+    @staticmethod
+    def _failure_reason(error: str) -> str:
+        """Short, user-facing reason for a failed resource type or cost query."""
+        e = (error or '').lower()
+        if any(s in e for s in ('accessdenied', 'access denied', 'not authorized', 'unauthorized', 'authorizationfailed',
+                                'permission_denied', 'permission denied', 'forbidden', 'statuscode: 403', 'status code: 403')):
+            return 'Missing permission'
+        if any(s in e for s in ('throttl', 'rate exceeded', 'too many requests', '429')):
+            return 'Throttled by the cloud provider'
+        if any(s in e for s in ('statement timeout', 'canceling statement', 'timed out', 'timeout')):
+            return 'Timed out'
+        if any(s in e for s in ('optinrequired', 'not subscribed', 'not enabled', 'has not been used', 'is disabled',
+                                'not supported', 'subscriptionnotfound')):
+            return 'Service not enabled for this account'
+        if 'does not exist' in e:
+            return 'Not available in this version'
+        return 'Query error'
 
     def _parse_tags(self, tags_input: Any) -> Dict[str, str]:
         """Parse tags which might be JSON string, dict, or empty."""

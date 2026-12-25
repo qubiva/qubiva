@@ -41,6 +41,22 @@ def test_connections_name_the_pinned_plugin_version():
     assert 'plugin = "aws@1.38.2"' in spc
 
 
+def test_aws_connections_cover_all_enabled_regions():
+    m = manager({"aws": "1.38.2"})
+    spc = m._build_single_connection_spc("aws", "aws_123", {"AWS_DEFAULT_REGION": "eu-west-1"})
+    assert 'regions = ["*"]' in spc and "eu-west-1" not in spc
+
+
+def test_azure_accounts_also_get_an_entra_id_connection():
+    m = manager({"azure": "1.19.3", "azuread": "1.11.1"})
+    assert m.PLATFORM_PLUGINS["azure"] == ["azure", "azuread"]
+    env = {"ARM_TENANT_ID": "t-id", "ARM_CLIENT_ID": "c-id", "ARM_CLIENT_SECRET": "c-secret", "CLOUD_ACCOUNT_ID": "sub-1"}
+    spc = m._build_single_connection_spc("azuread", "azuread_sub_1", env)
+    assert 'plugin = "azuread@1.11.1"' in spc
+    assert 'tenant_id = "t-id"' in spc and 'client_id = "c-id"' in spc and 'client_secret = "c-secret"' in spc
+    assert "subscription_id" not in spc
+
+
 def test_unpinned_plugin_keeps_the_plain_name():
     m = manager({})
     assert m._plugin_ref("gcp") == "gcp"

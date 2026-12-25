@@ -57,6 +57,9 @@ class QuerySessionManager:
     QUERY_ENGINE_PG_PORT = 9193
     QUERY_ENGINE_PG_USER = "steampipe"
     QUERY_ENGINE_PG_DATABASE = "steampipe"
+    # Query engine plugins per cloud; Azure's Entra ID (users, groups, apps) is a
+    # separate plugin that uses the same service principal.
+    PLATFORM_PLUGINS = {"aws": ["aws"], "gcp": ["gcp"], "azure": ["azure", "azuread"]}
 
     def __init__(self, project_manager, config_manager):
         self.project_manager = project_manager
@@ -529,22 +532,21 @@ class QuerySessionManager:
             await auth.initialize()
             env_vars = await auth.get_auth_env_vars()
 
-            # 2. Build connection config
+            # 2./3. Build and write one connection per plugin the platform uses
+            #       (Azure also gets an azuread connection for Entra ID tables).
             safe_id = account_id.replace("-", "_").replace(":", "_")
             conn_name = f"{platform}_{safe_id}"
-            spc_content = self._build_single_connection_spc(
-                platform, conn_name, env_vars
-            )
-
-            # 3. Write .spc file into pod via exec
-            spc_path = f"/home/runner/config/{conn_name}.spc"
-            write_result = await self.exec_in_pod(
-                conversation_id,
-                ["/bin/sh", "-c", f"cat > {spc_path} << 'SPCEOF'\n{spc_content}\nSPCEOF"],
-                timeout=15,
-            )
-            if "error" in write_result:
-                return {"error": f"Failed to write config: {write_result['error']}"}
+            for plugin in self.PLATFORM_PLUGINS.get(platform, [platform]):
+                plugin_conn = f"{plugin}_{safe_id}"
+                spc_content = self._build_single_connection_spc(plugin, plugin_conn, env_vars)
+                spc_path = f"/home/runner/config/{plugin_conn}.spc"
+                write_result = await self.exec_in_pod(
+                    conversation_id,
+                    ["/bin/sh", "-c", f"cat > {spc_path} << 'SPCEOF'\n{spc_content}\nSPCEOF"],
+                    timeout=15,
+                )
+                if "error" in write_result:
+                    return {"error": f"Failed to write config: {write_result['error']}"}
 
             # 4. Also write env vars the plugin needs (for AWS/GCP/Azure auth)
             env_script = self._build_env_export_script(platform, env_vars, conn_name)
@@ -559,16 +561,21 @@ class QuerySessionManager:
             # 5. Track the connection
             session.connected_accounts[account_id] = platform
 
-            # 6. Install plugin if not already present
-            await self._ensure_plugin_installed(conversation_id, platform)
+            # 6. Install plugin(s) if not already present
+            plugins = self.PLATFORM_PLUGINS.get(platform, [platform])
+            for plugin in plugins:
+                await self._ensure_plugin_installed(conversation_id, plugin)
 
-            # 7. Write/update the default platform connection (e.g. "aws")
+            # 7. Write/update the default connection per plugin (e.g. "aws")
             #    so that bare table names like aws_s3_bucket resolve correctly.
             #    - Single account: direct connection with credentials
             #    - Multiple accounts: aggregator over all named connections
-            await self._write_default_platform_connection(
-                conversation_id, platform, session, env_vars
-            )
+            #    The query service is restarted once, after the last one.
+            for i, plugin in enumerate(plugins):
+                await self._write_default_platform_connection(
+                    conversation_id, platform, session, env_vars,
+                    plugin=plugin, restart=(i == len(plugins) - 1),
+                )
 
             logger.info(
                 "Connected account %s (%s) to session %s",
@@ -596,7 +603,6 @@ class QuerySessionManager:
         lines = [f'connection "{conn_name}" {{', f'  plugin = "{plugin}"']
 
         if platform == "aws":
-            region = env_vars.get("AWS_DEFAULT_REGION", "us-east-1")
             access_key = env_vars.get("AWS_ACCESS_KEY_ID", "")
             secret_key = env_vars.get("AWS_SECRET_ACCESS_KEY", "")
             session_token = env_vars.get("AWS_SESSION_TOKEN", "")
@@ -604,7 +610,8 @@ class QuerySessionManager:
             lines.append(f'  secret_key = "{secret_key}"')
             if session_token:
                 lines.append(f'  session_token = "{session_token}"')
-            lines.append(f'  regions = ["{region}"]')
+            # Every region enabled in the account, like discovery and compliance scans
+            lines.append('  regions = ["*"]')
         elif platform == "gcp":
             # Write credentials JSON to a file, reference it
             creds_json = env_vars.get("GOOGLE_APPLICATION_CREDENTIALS_CONTENT", "")
@@ -626,6 +633,17 @@ class QuerySessionManager:
                 lines.append(f'  client_secret = "{client_secret}"')
             if sub_id:
                 lines.append(f'  subscription_id = "{sub_id}"')
+        elif platform == "azuread":
+            # Entra ID is tenant-wide: same service principal, no subscription
+            tenant_id = env_vars.get("ARM_TENANT_ID", env_vars.get("AZURE_TENANT_ID", ""))
+            client_id = env_vars.get("ARM_CLIENT_ID", env_vars.get("AZURE_CLIENT_ID", ""))
+            client_secret = env_vars.get("ARM_CLIENT_SECRET", env_vars.get("AZURE_CLIENT_SECRET", ""))
+            if tenant_id:
+                lines.append(f'  tenant_id = "{tenant_id}"')
+            if client_id:
+                lines.append(f'  client_id = "{client_id}"')
+            if client_secret:
+                lines.append(f'  client_secret = "{client_secret}"')
 
         lines.append("}")
         return "\n".join(lines)
@@ -674,45 +692,52 @@ class QuerySessionManager:
         platform: str,
         session: SessionPod,
         env_vars: dict,
+        plugin: Optional[str] = None,
+        restart: bool = True,
     ):
-        """Write/update the bare platform connection (e.g. connection "aws").
+        """Write/update the bare connection for a plugin (e.g. connection "aws").
 
         This ensures unqualified table names like `aws_s3_bucket` resolve to real
         credentials instead of falling through to the empty default credential chain.
 
         - Single account connected: direct connection with embedded credentials.
         - Multiple accounts: aggregator over all named connections, plus
-          a separate ``{platform}_all`` alias.
+          a separate ``{plugin}_all`` alias.
+
+        ``plugin`` defaults to the platform (Azure accounts also get "azuread").
+        With ``restart=False`` the query service is not restarted (the caller
+        restarts once after writing every plugin's connection).
         """
+        plugin = plugin or platform
         same_platform_ids = [
             aid for aid, p in session.connected_accounts.items() if p == platform
         ]
 
-        spc_path = f"/home/runner/config/{platform}.spc"
+        spc_path = f"/home/runner/config/{plugin}.spc"
 
         if len(same_platform_ids) == 1:
-            # Single account — write a direct connection named after the bare platform
-            spc_content = self._build_single_connection_spc(platform, platform, env_vars)
+            # Single account — write a direct connection named after the bare plugin
+            spc_content = self._build_single_connection_spc(plugin, plugin, env_vars)
         else:
-            # Multiple accounts — write an aggregator named after the bare platform
+            # Multiple accounts — write an aggregator named after the bare plugin
             conn_names = []
             for aid in same_platform_ids:
                 safe_id = aid.replace("-", "_").replace(":", "_")
-                conn_names.append(f"{platform}_{safe_id}")
+                conn_names.append(f"{plugin}_{safe_id}")
             conns_str = ", ".join(f'"{c}"' for c in conn_names)
             spc_content = (
-                f'connection "{platform}" {{\n'
-                f'  plugin      = "{self._plugin_ref(platform)}"\n'
+                f'connection "{plugin}" {{\n'
+                f'  plugin      = "{self._plugin_ref(plugin)}"\n'
                 f'  type        = "aggregator"\n'
                 f'  connections = [{conns_str}]\n'
                 f'}}'
             )
 
-            # Also write a {platform}_all alias (for explicit cross-account queries)
-            agg_all_path = f"/home/runner/config/{platform}_all.spc"
+            # Also write a {plugin}_all alias (for explicit cross-account queries)
+            agg_all_path = f"/home/runner/config/{plugin}_all.spc"
             agg_all_spc = (
-                f'connection "{platform}_all" {{\n'
-                f'  plugin      = "{self._plugin_ref(platform)}"\n'
+                f'connection "{plugin}_all" {{\n'
+                f'  plugin      = "{self._plugin_ref(plugin)}"\n'
                 f'  type        = "aggregator"\n'
                 f'  connections = [{conns_str}]\n'
                 f'}}'
@@ -728,6 +753,9 @@ class QuerySessionManager:
             ["/bin/sh", "-c", f"cat > {spc_path} << 'SPCEOF'\n{spc_content}\nSPCEOF"],
             timeout=15,
         )
+
+        if not restart:
+            return
 
         # Restart query service so it re-reads config files.
         # The file watcher is unreliable — a restart guarantees the new

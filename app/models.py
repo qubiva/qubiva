@@ -589,6 +589,14 @@ class Models:
             default_factory=dict,
             description="Tagging compliance statistics"
         )
+        skipped_resource_types: List[Dict[str, str]] = Field(
+            default_factory=list,
+            description="Resource types that could not be scanned: resource_type, reason, error"
+        )
+        cost_status: Optional[str] = Field(
+            default=None,
+            description="Why cost data is missing (no cost source, or the cost query failed); None when costs loaded"
+        )
 
     class NormalizedResource(BaseModel):
         """Normalized resource structure."""

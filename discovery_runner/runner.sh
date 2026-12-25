@@ -453,12 +453,13 @@ write_connection_config() {
 
     if [[ "$CLOUD_PLATFORM" == "aws" ]]; then
         echo "Creating AWS plugin configuration..."
-        # The app sends AWS_DEFAULT_REGION; with no region the plugin uses its default.
-        local region="${AWS_DEFAULT_REGION:-$AWS_REGION}"
+        # Every region enabled in the account ("*"), so discovery and compliance see
+        # resources outside the default region. AWS_DEFAULT_REGION (sent by the app)
+        # stays the home region for global API calls.
         {
             echo 'connection "aws" {'
             echo "    plugin = \"$plugin_ref\""
-            [[ -n "$region" ]] && echo "    regions = [\"$region\"]"
+            echo '    regions = ["*"]'
             echo '}'
         } > "$config_dir/aws.spc" || handle_error "Failed to create AWS plugin configuration file"
     elif [[ "$CLOUD_PLATFORM" == "azure" ]]; then
@@ -729,28 +730,40 @@ run_custom_benchmark() {
         handle_error "Failed to navigate to custom benchmark path: $CUSTOM_BENCHMARK_PATH"
     fi
 
-    pp mod init 2> /tmp/mod_error
-    local init_exit=$?
-    if [[ $init_exit -ne 0 ]]; then
-        local error_msg
-        error_msg=$(cat /tmp/mod_error)
-        handle_error "Failed to initialize compliance mod (exit code: $init_exit, error: $error_msg)"
+    # A mod repo already has mod.pp; `pp mod init` would ask to overwrite it and,
+    # with no terminal, cancel. Only create one when the folder has none.
+    if [[ ! -f mod.pp ]]; then
+        pp mod init < /dev/null 2> /tmp/mod_error
+        local init_exit=$?
+        if [[ $init_exit -ne 0 ]]; then
+            local error_msg
+            error_msg=$(cat /tmp/mod_error)
+            handle_error "Failed to initialize compliance mod (exit code: $init_exit, error: $error_msg)"
+        fi
     fi
 
-    pp mod install . 2> /tmp/mod_error
+    # Install the mod's own dependencies (from its mod.pp require block, if any)
+    pp mod install < /dev/null 2> /tmp/mod_error
     local mod_install_exit=$?
     if [[ $mod_install_exit -ne 0 ]]; then
         local error_msg
         error_msg=$(cat /tmp/mod_error)
-        handle_error "Failed to install custom mod (exit code: $mod_install_exit, error: $error_msg)"
+        handle_error "Failed to install custom mod dependencies (exit code: $mod_install_exit, error: $error_msg)"
     fi
 
+    # Top-level benchmarks of the mod. `pp benchmark list` prints a table
+    # (MOD NAME TYPE); NAME is "top_a" on older versions and "custom.benchmark.top_a"
+    # on newer ones, so qualify short names with the mod name.
     local BENCHMARKS
-    BENCHMARKS=$(pp benchmark list | awk '$1=="benchmark"{print $2}')
+    BENCHMARKS=$(pp benchmark list 2>/dev/null | awk 'NR>1 && NF>=2 { n=$2; if (n !~ /\.benchmark\./) n=$1 ".benchmark." n; print n }')
     if [[ -z "$BENCHMARKS" ]]; then
         handle_error "No benchmarks found in custom mod"
     fi
 
+    # Run every benchmark, then report one result for the job:
+    # any execution error -> failed; else any violations -> benchmark failed; else succeeded.
+    local violations=0
+    local exec_errors=()
     while IFS= read -r benchmark; do
         if [[ -n "$benchmark" ]]; then
             # Create sanitized benchmark name for file
@@ -769,32 +782,36 @@ run_custom_benchmark() {
                 save_to_storage "$json_output"
             fi
 
-            # Handle exit codes same as auto benchmark
+            # Same exit-code meaning as auto benchmark
             if [[ $benchmark_exit -eq 0 ]]; then
                 echo "Benchmark '$benchmark' Succeeded: All checks passed"
-                if ! update_task_state "benchmark succeeded"; then
-                    handle_error "Failed to update task state to benchmark succeeded"
-                fi
-                exit 0
             elif [[ $benchmark_exit -eq 2 ]]; then
                 echo "Benchmark '$benchmark' Failed - found violations/issues"
-                if ! update_task_state "benchmark failed"; then
-                    handle_error "Failed to update task state to benchmark failed"
-                fi
-                exit 0
+                violations=$((violations + 1))
             elif [[ $benchmark_exit -eq 1 ]] && [[ -f "$json_output" ]] && [[ -s "$json_output" ]]; then
                 echo "Benchmark '$benchmark' completed with exit code 1 but output was produced - treating as benchmark failed"
-                if ! update_task_state "benchmark failed"; then
-                    handle_error "Failed to update task state to benchmark failed"
-                fi
-                exit 0
+                violations=$((violations + 1))
             else
                 local error_msg
-                error_msg=$(cat /tmp/benchmark_error)
-                handle_error "Benchmark '$benchmark' execution failed (exit code: $benchmark_exit, error: $error_msg)"
+                error_msg=$(tail -c 500 /tmp/benchmark_error)
+                echo "Benchmark '$benchmark' execution failed (exit code: $benchmark_exit): $error_msg"
+                exec_errors+=("$benchmark (exit code: $benchmark_exit, error: $error_msg)")
             fi
         fi
     done <<< "$BENCHMARKS"
+
+    if [[ ${#exec_errors[@]} -gt 0 ]]; then
+        handle_error "${#exec_errors[@]} benchmark(s) failed to run: ${exec_errors[*]}"
+    elif [[ $violations -gt 0 ]]; then
+        if ! update_task_state "benchmark failed"; then
+            handle_error "Failed to update task state to benchmark failed"
+        fi
+    else
+        if ! update_task_state "benchmark succeeded"; then
+            handle_error "Failed to update task state to benchmark succeeded"
+        fi
+    fi
+    exit 0
 }
 
 run_benchmark_mode() {
