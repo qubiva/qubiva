@@ -712,8 +712,13 @@ def run_runtime(cfg: dict, platforms: List[str], canary: bool) -> Result:
                             f"{len(new_tables)} tables not offered for discovery, e.g. {', '.join(new_tables[:12])}")
 
             # Cost query.
-            cost = eng.query_each([("cost", discovery_query.build_cost_query(plat))]).get("cost", "")
-            kind = classify(cost)
+            cost_sql = discovery_query.build_cost_query(plat)
+            if not cost_sql.strip():
+                res.add("info", "cost", plat, "cost query", "no cost data source for this cloud (skipped)")
+                cost, kind = "", "ok"
+            else:
+                cost = eng.query_each([("cost", cost_sql)]).get("cost", "")
+                kind = classify(cost)
             if kind in ("schema", "quals"):
                 res.add("error", "cost", plat, "cost query", f"{kind}: {cost[:300]}")
             elif kind == "other":

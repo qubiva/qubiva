@@ -4,9 +4,9 @@
   "powerpipe": "v1.9.4",
   "plugins": {
     "aws": "1.38.2",
-    "azure": "1.8.0",
+    "azure": "1.19.3",
     "azuread": "1.11.1",
-    "gcp": "0.52.0"
+    "gcp": "1.16.0"
   },
   "mods": {
     "github.com/turbot/steampipe-mod-aws-compliance": "v1.14.0",
@@ -14,7 +14,9 @@
     "github.com/turbot/steampipe-mod-aws-perimeter": "v1.0.1",
     "github.com/turbot/steampipe-mod-azure-compliance": "v2.6.0",
     "github.com/turbot/steampipe-mod-azure-thrifty": "v1.1.0",
+    "github.com/turbot/steampipe-mod-azure-perimeter": "v1.0.0",
     "github.com/turbot/steampipe-mod-gcp-compliance": "v1.3.2",
-    "github.com/turbot/steampipe-mod-gcp-thrifty": "v1.0.1"
+    "github.com/turbot/steampipe-mod-gcp-thrifty": "v1.0.1",
+    "github.com/turbot/steampipe-mod-gcp-perimeter": "v1.0.0"
   }
 }

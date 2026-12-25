@@ -259,7 +259,8 @@ fetch_discovery_config() {
             DISCOVERY_QUERIES_FILE="/tmp/discovery_queries_$$.json"
             echo "$body" | jq -c '.discovery_config.discovery_queries // []' > "$DISCOVERY_QUERIES_FILE"
 
-            if [[ -n "$DISCOVERY_QUERY" ]] && [[ -n "$COST_QUERY" ]]; then
+            # The cost query may be empty: some clouds have no cost data source (GCP).
+            if [[ -n "$DISCOVERY_QUERY" ]]; then
                 echo "Successfully fetched discovery configuration"
                 return 0
             else
@@ -845,13 +846,19 @@ run_discovery_mode() {
     rm -f "$DISCOVERY_QUERIES_FILE"
 
     # Run cost discovery query — cost data is optional: a failure is recorded, not fatal.
-    echo "Running cost discovery query..."
     local costs_file="${OUTPUT_DIR}/costs_${timestamp}.json"
-    local cost_sql_file="/tmp/cost_query_$$.sql"
-    printf '%s' "$COST_QUERY" > "$cost_sql_file"
-    sp query "$cost_sql_file" --output json > "$costs_file" 2> /tmp/cost_error
-    local cost_exit=$?
-    rm -f "$cost_sql_file"
+    local cost_exit=0
+    if [[ -z "$(echo "$COST_QUERY" | tr -d '[:space:]')" ]]; then
+        echo "No cost data source for $CLOUD_PLATFORM, skipping cost query"
+        jq -n '{columns: [], rows: [], note: "cost data is not available for this cloud"}' > "$costs_file"
+    else
+        echo "Running cost discovery query..."
+        local cost_sql_file="/tmp/cost_query_$$.sql"
+        printf '%s' "$COST_QUERY" > "$cost_sql_file"
+        sp query "$cost_sql_file" --output json > "$costs_file" 2> /tmp/cost_error
+        cost_exit=$?
+        rm -f "$cost_sql_file"
+    fi
 
     if [[ $cost_exit -ne 0 ]]; then
         local error_msg

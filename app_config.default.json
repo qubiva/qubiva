@@ -1040,10 +1040,6 @@
           {
             "id": "rbi_itf_nbfc_v2017",
             "display": "RBI ITF NBFC v2017"
-          },
-          {
-            "id": "regulatory_compliance",
-            "display": "Regulatory Compliance"
           }
         ]
       },
@@ -1071,9 +1067,9 @@
         ]
       },
       "public_access_risks": {
-        "github_url": "github.com/turbot/steampipe-mod-aws-perimeter",
-        "version": "v1.0.1",
-        "mod_name": "aws_perimeter",
+        "github_url": "github.com/turbot/steampipe-mod-azure-perimeter",
+        "version": "v1.0.0",
+        "mod_name": "azure_perimeter",
         "benchmarks": [
           {
             "id": "network_access",
@@ -1142,17 +1138,9 @@
         "azure_container_group": "Azure Container Group",
         "azure_container_registry": "Azure Container Registry",
         "azure_cosmosdb_account": "Azure Cosmos DB Account",
-        "azure_cosmosdb_mongo_collection": "Azure Cosmos DB Mongo Collection",
         "azure_cosmosdb_mongo_database": "Azure Cosmos DB Mongo Database",
         "azure_cosmosdb_restorable_database_account": "Azure Cosmos DB Restorable Database Account",
         "azure_cosmosdb_sql_database": "Azure Cosmos DB SQL Database",
-        "azure_cost_by_resource_group_daily": "Azure Cost Management - Daily cost by resource group",
-        "azure_cost_by_resource_group_monthly": "Azure Cost Management - Cost by Resource Group (Monthly)",
-        "azure_cost_by_service_daily": "Azure Cost Management - Daily cost by service",
-        "azure_cost_by_service_monthly": "Azure Cost Management - Cost by Service (Monthly)",
-        "azure_cost_forecast_daily": "Azure Cost Management - Daily cost forecast",
-        "azure_cost_forecast_monthly": "Azure Cost Management - Monthly cost forecast",
-        "azure_cost_usage": "Azure Cost Management - Cost and Usage with flexible dimensions",
         "azure_data_factory": "Azure Data Factory",
         "azure_data_factory_dataset": "Azure Data Factory Dataset",
         "azure_data_factory_pipeline": "Azure Data Factory Pipeline",
@@ -1186,7 +1174,6 @@
         "azure_key_vault_managed_hardware_security_module": "Azure Key Vault Managed Hardware Security Module",
         "azure_key_vault_secret": "Azure Key Vault Secret",
         "azure_kubernetes_cluster": "Azure Kubernetes Cluster",
-        "azure_kubernetes_service_version": "Azure Kubernetes Service Version",
         "azure_kusto_cluster": "Azure Kusto Cluster",
         "azure_lb": "Azure Load Balancer",
         "azure_lb_backend_address_pool": "Azure Load Balancer Backend Address Pool",
@@ -1242,7 +1229,6 @@
         "azure_security_center_contact": "Azure Security Center Contact",
         "azure_security_center_jit_network_access_policy": "Azure Security Center JIT Network Access Policy",
         "azure_security_center_setting": "Azure Security Center Setting",
-        "azure_security_center_sub_assessment": "Azure Security Center Sub Assessment",
         "azure_security_center_subscription_pricing": "Azure Security Center Subscription Pricing",
         "azure_service_fabric_cluster": "Azure Service Fabric Cluster",
         "azure_servicebus_namespace": "Azure ServiceBus Namespace",
@@ -1251,7 +1237,6 @@
         "azure_sql_database": "Azure SQL Database",
         "azure_sql_server": "Azure SQL Server",
         "azure_storage_account": "Azure Storage Account",
-        "azure_storage_blob": "Azure Storage Blob",
         "azure_storage_blob_service": "Azure Storage Blob Service",
         "azure_storage_container": "Azure Storage Container",
         "azure_storage_queue": "Azure Storage Queue",
@@ -1331,79 +1316,58 @@
         "mod_name": "gcp_thrifty",
         "benchmarks": [
           {
-            "id": "ai_platform",
-            "display": "AI Platform Checks"
-          },
-          {
-            "id": "apigateway",
-            "display": "API Gateway Checks"
-          },
-          {
             "id": "bigquery",
             "display": "BigQuery Checks"
           },
           {
-            "id": "bigtable",
-            "display": "Bigtable Checks"
+            "id": "compute",
+            "display": "Compute Engine Checks",
+            "aliases": [
+              "compute_engine"
+            ]
           },
           {
-            "id": "cloud_functions",
-            "display": "Cloud Functions Checks"
+            "id": "logging",
+            "display": "Logging Checks"
           },
           {
-            "id": "cloud_run",
-            "display": "Cloud Run Checks"
+            "id": "sql",
+            "display": "Cloud SQL Checks",
+            "aliases": [
+              "cloud_sql"
+            ]
           },
           {
-            "id": "cloud_sql",
-            "display": "Cloud SQL Checks"
-          },
-          {
-            "id": "compute_engine",
-            "display": "Compute Engine Checks"
-          },
-          {
-            "id": "dataproc",
-            "display": "Dataproc Checks"
-          },
-          {
-            "id": "filestore",
-            "display": "Filestore Checks"
-          },
-          {
-            "id": "gke",
-            "display": "GKE Checks"
-          },
-          {
-            "id": "gcs",
-            "display": "GCS Checks"
-          },
-          {
-            "id": "memorystore",
-            "display": "Memorystore Checks"
-          },
-          {
-            "id": "pubsub",
-            "display": "Pub/Sub Checks"
+            "id": "storage",
+            "display": "Cloud Storage Checks",
+            "aliases": [
+              "gcs"
+            ]
           }
         ]
       },
       "public_access_risks": {
-        "github_url": "github.com/turbot/steampipe-mod-aws-perimeter",
-        "version": "v1.0.1",
-        "mod_name": "aws_perimeter",
+        "github_url": "github.com/turbot/steampipe-mod-gcp-perimeter",
+        "version": "v1.0.0",
+        "mod_name": "gcp_perimeter",
         "benchmarks": [
           {
             "id": "network_access",
             "display": "Network Access"
           },
           {
-            "id": "public_access",
-            "display": "Public Access"
+            "id": "iam_policy_public_access",
+            "display": "Public Access",
+            "aliases": [
+              "public_access"
+            ]
           },
           {
-            "id": "shared_access",
-            "display": "Shared Access"
+            "id": "iam_policy_shared_access",
+            "display": "Shared Access",
+            "aliases": [
+              "shared_access"
+            ]
           }
         ]
       },
@@ -1421,8 +1385,6 @@
         "gcp_billing_account": "GCP Billing Account",
         "gcp_billing_budget": "GCP Billing Budget",
         "gcp_cloud_asset": "GCP Cloud Asset",
-        "gcp_cloud_identity_group": "GCP Cloud Identity Group",
-        "gcp_cloud_identity_group_membership": "GCP Cloud Identity Group Membership",
         "gcp_cloud_run_service": "GCP Cloud Run Service",
         "gcp_cloudfunctions_function": "GCP Cloudfunctions Function",
         "gcp_composer_environment": "GCP Composer Environment",
@@ -1514,8 +1476,6 @@
         "gcp_sql_database_instance_metric_cpu_utilization_daily": "GCP SQL Database Instance Metric CPU Utilization Daily",
         "gcp_sql_database_instance_metric_cpu_utilization_hourly": "GCP SQL Database Instance Metric CPU Utilization Hourly",
         "gcp_storage_bucket": "GCP Storage Bucket",
-        "gcp_storage_object": "GCP Storage Object",
-        "gcp_tag_binding": "GCP Tag Binding",
         "gcp_vertex_ai_endpoint": "GCP Vertex AI Endpoint",
         "gcp_vertex_ai_model": "GCP Vertex AI Model",
         "gcp_vertex_ai_notebook_runtime_template": "GCP Vertex AI Notebook Runtime Template",
@@ -1553,9 +1513,9 @@
     "compliance_engine_version": "v1.9.4",
     "plugin_versions": {
       "aws": "1.38.2",
-      "azure": "1.8.0",
+      "azure": "1.19.3",
       "azuread": "1.11.1",
-      "gcp": "0.52.0"
+      "gcp": "1.16.0"
     }
   },
   "ai_governance": {

@@ -109,32 +109,27 @@ _COST_QUERIES = {
             GROUP BY service, period_start, period_end
             ORDER BY total_cost DESC
             """,
+    # Azure Cost Management; the table requires a cost_type filter.
     "azure": """
             SELECT
                 service_name as service,
                 SUM(cost) as total_cost,
-                usage_start as period_start,
-                usage_end as period_end
-            FROM azure_consumption_usage
-            WHERE usage_start >= CURRENT_DATE - INTERVAL '30 days'
-            GROUP BY service_name, usage_start, usage_end
+                MIN(usage_date) as period_start,
+                MAX(usage_date) as period_end
+            FROM azure_cost_by_service_monthly
+            WHERE cost_type = 'ActualCost'
+              AND usage_date >= CURRENT_DATE - INTERVAL '30 days'
+            GROUP BY service_name
             ORDER BY total_cost DESC
             """,
-    "gcp": """
-            SELECT
-                service_description as service,
-                SUM(cost) as total_cost,
-                usage_start_time as period_start,
-                usage_end_time as period_end
-            FROM gcp_billing_budget
-            WHERE usage_start_time >= CURRENT_TIMESTAMP - INTERVAL '30 days'
-            GROUP BY service_description, usage_start_time, usage_end_time
-            ORDER BY total_cost DESC
-            """,
+    # GCP spend is only available through a BigQuery billing export, which the query
+    # engine plugin does not read (gcp_billing_budget holds budget settings, not costs).
+    "gcp": "",
 }
 
 
 def build_cost_query(cloud_platform: str) -> str:
+    """Cost SQL for the platform; "" when the platform has no cost data source."""
     query = _COST_QUERIES.get(cloud_platform.lower())
     if query is None:
         raise ValueError(f"Cost query not supported for: {cloud_platform}")
