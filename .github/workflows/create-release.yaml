@@ -8,13 +8,24 @@ on:
 permissions:
   contents: write
   packages: write
+  issues: write   # required by the called Compatibility workflow (it only opens issues on scheduled/manual runs)
 
 env:
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/qubiva
 
 jobs:
+  # Release gates: lint, unit tests and image builds; then the compatibility check
+  # (engines/plugins/mods, benchmarks, discovery, runner end-to-end). Nothing is
+  # published unless both pass.
+  ci:
+    uses: ./.github/workflows/ci.yaml
+
+  compat:
+    uses: ./.github/workflows/compat.yaml
+
   build-and-release:
+    needs: [ci, compat]
     runs-on: ubuntu-latest
 
     steps:
@@ -48,6 +59,27 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
 
+    # The runner image comes first: the app's AI Cloud Analyst catalogs are generated
+    # from the plugins inside it, so the released app and runner always match.
+    - name: Build Discovery Runner
+      run: |
+        docker build -t qubiva-discovery-runner:release ./discovery_runner
+        docker tag qubiva-discovery-runner:release ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:${{ steps.version.outputs.version }}
+        docker tag qubiva-discovery-runner:release ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:latest
+
+    - name: Generate AI Cloud Analyst catalogs from the runner image's plugins
+      run: |
+        mkdir -p catalogs && chmod 777 catalogs
+        docker run --rm --entrypoint python3 -v "$PWD:/repo:ro" -v "$PWD/catalogs:/out" \
+          qubiva-discovery-runner:release /repo/compat/compat.py catalogs --out-dir /out
+        cp catalogs/*_tables.json app/schemas/
+        git diff --stat -- app/schemas/ || true
+
+    - name: Push Discovery Runner
+      run: |
+        docker push ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:${{ steps.version.outputs.version }}
+        docker push ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:latest
+
     - name: Build and push Qubiva App
       uses: docker/build-push-action@v5
       with:
@@ -57,17 +89,6 @@ jobs:
         tags: |
           ${{ env.IMAGE_PREFIX }}/qubiva:${{ steps.version.outputs.version }}
           ${{ env.IMAGE_PREFIX }}/qubiva:latest
-        platforms: linux/amd64
-
-    - name: Build and push Discovery Runner
-      uses: docker/build-push-action@v5
-      with:
-        context: ./discovery_runner
-        file: ./discovery_runner/Dockerfile
-        push: true
-        tags: |
-          ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:${{ steps.version.outputs.version }}
-          ${{ env.IMAGE_PREFIX }}/qubiva-discovery-runner:latest
         platforms: linux/amd64
 
     - name: Build and push IaC Runner

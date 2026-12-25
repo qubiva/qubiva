@@ -728,13 +728,17 @@ def run_runtime(cfg: dict, platforms: List[str], canary: bool) -> Result:
             catalog_file = SCHEMAS_DIR / f"{plat}_tables.json"
             if catalog_file.exists():
                 catalog = json.loads(catalog_file.read_text(encoding="utf-8")).get("tables", {})
+                # Releases regenerate the catalogs from the image's plugins, so a stale
+                # repo copy is a warning (refresh it with `compat.py catalogs`), not a failure.
                 for table, info in catalog.items():
                     if table not in catalog_cols:
-                        res.add("error", "schemas", plat, table, "catalog table does not exist in the plugin")
+                        res.add("warn", "schemas", plat, table,
+                                "catalog table does not exist in the plugin (repo copy is stale; releases regenerate it)")
                         continue
                     missing = sorted(set((info.get("columns") or {}).keys()) - catalog_cols[table])
                     if missing:
-                        res.add("error", "schemas", plat, table, f"catalog columns not in plugin: {', '.join(missing[:10])}")
+                        res.add("warn", "schemas", plat, table,
+                                f"catalog columns not in plugin: {', '.join(missing[:10])} (repo copy is stale; releases regenerate it)")
                 res.count("schemas", f"{plat}_catalog_tables", len(catalog))
 
             # Benchmarks.

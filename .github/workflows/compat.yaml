@@ -2,11 +2,13 @@ name: Compatibility
 
 # Does the configured Steampipe/Powerpipe stack (engines, plugins, mods,
 # benchmarks, discovery resource types, AI schema catalogs) still work with
-# the current Qubiva code? Runs weekly, on demand, and when any of it changes.
+# the current Qubiva code, and do the runner's jobs work end to end?
+# Runs weekly, on demand, when any of it changes, and as a release gate.
 on:
   schedule:
     - cron: "0 5 * * 1" # Mondays 05:00 UTC
   workflow_dispatch:
+  workflow_call: # from the release workflow: nothing is published unless this passes
   pull_request:
     paths:
       - app_config.default.json
@@ -68,8 +70,26 @@ jobs:
           name: compat-runtime-${{ matrix.platform }}-${{ matrix.mode }}
           path: out/*.json
 
+  runner-e2e:
+    # The real runner.sh in the real image against a fake Qubiva API: AWS and Azure
+    # discovery, an auto benchmark, a custom benchmark, and an old-style app config.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build discovery-runner image from this commit
+        run: docker build -t qubiva-discovery-runner:e2e discovery_runner
+      - name: Runner end-to-end cases
+        run: |
+          mkdir -p out
+          bash compat/e2e/run_all.sh qubiva-discovery-runner:e2e out/e2e.json || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compat-e2e
+          path: out/e2e.json
+
   report:
-    needs: [static, runtime]
+    needs: [static, runtime, runner-e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -85,11 +105,11 @@ jobs:
         id: report
         run: |
           set +e
-          python compat/compat.py report results/static.json results/runtime-*-pinned.json results/runtime-*-canary.json --md report.md
+          python compat/compat.py report results/static.json results/runtime-*-pinned.json results/e2e.json results/runtime-*-canary.json --md report.md
           echo "failed=$([ $? -ne 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Open or update the tracking issue (scheduled / manual runs)
-        if: steps.report.outputs.failed == 'true' && github.event_name != 'pull_request'
+        if: steps.report.outputs.failed == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
