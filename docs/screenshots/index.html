@@ -139,6 +139,73 @@
       bottom: 56px !important;
     }
 
+    .swiper-slide img { cursor: zoom-in; }
+
+    .slide-caption .right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+      white-space: nowrap;
+      margin-left: 12px;
+    }
+    .fs-btn {
+      background: #21262d;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .fs-btn:hover { background: #30363d; }
+
+    /* Full screen viewer: the screenshot at full width, scrolled vertically if tall. */
+    .viewer {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: #0d1117;
+      display: none;
+      flex-direction: column;
+    }
+    .viewer.open { display: flex; }
+    .viewer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-bottom: 1px solid #21262d;
+      font-size: 0.85rem;
+    }
+    .viewer-bar .label { color: #e6edf3; font-weight: 500; }
+    .viewer-bar .controls { display: flex; align-items: center; gap: 8px; color: #8b949e; }
+    .viewer-bar button {
+      background: #21262d;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      min-width: 34px;
+      height: 30px;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    .viewer-bar button:hover { background: #30363d; }
+    .viewer-body {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .viewer-body img {
+      width: 100%;
+      max-width: 1920px;
+      height: auto;
+      display: block;
+    }
+
     .kbd-hint {
       margin-top: 16px;
       font-size: 0.78rem;
@@ -183,7 +250,7 @@
           <img src="img/screenshot_01_dashboard.png" alt="Dashboard" loading="eager" />
           <div class="slide-caption">
             <span class="label">Dashboard</span>
-            <span class="counter">1 / 10</span>
+            <span class="right"><span class="counter">1 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -191,7 +258,7 @@
           <img src="img/screenshot_02_cloud_accounts.png" alt="Cloud Accounts" loading="lazy" />
           <div class="slide-caption">
             <span class="label">Cloud Accounts</span>
-            <span class="counter">2 / 10</span>
+            <span class="right"><span class="counter">2 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -199,7 +266,7 @@
           <img src="img/screenshot_03_discovery.png" alt="Cloud Discovery" loading="lazy" />
           <div class="slide-caption">
             <span class="label">Cloud Discovery — SQL queries against live infrastructure</span>
-            <span class="counter">3 / 10</span>
+            <span class="right"><span class="counter">3 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -207,15 +274,15 @@
           <img src="img/screenshot_04_compliance.png" alt="Compliance" loading="lazy" />
           <div class="slide-caption">
             <span class="label">Compliance — CIS, SOC 2, HIPAA, PCI DSS, NIST benchmarks</span>
-            <span class="counter">4 / 10</span>
+            <span class="right"><span class="counter">4 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
         <div class="swiper-slide">
           <img src="img/screenshot_05_iac_run.png" alt="IaC Run" loading="lazy" />
           <div class="slide-caption">
-            <span class="label">IaC Run — OpenTofu / Terraform plan and apply</span>
-            <span class="counter">5 / 10</span>
+            <span class="label">IaC Run — plan and apply, plan only, refresh state, destroy</span>
+            <span class="right"><span class="counter">5 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -223,7 +290,7 @@
           <img src="img/screenshot_06_analyst.png" alt="Cloud Analyst" loading="lazy" />
           <div class="slide-caption">
             <span class="label">Cloud Analyst — Natural language infrastructure queries</span>
-            <span class="counter">6 / 10</span>
+            <span class="right"><span class="counter">6 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -231,7 +298,7 @@
           <img src="img/screenshot_07_tasks.png" alt="Tasks" loading="lazy" />
           <div class="slide-caption">
             <span class="label">Tasks — Operational workflows, sprints, and assignments</span>
-            <span class="counter">7 / 10</span>
+            <span class="right"><span class="counter">7 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -239,7 +306,7 @@
           <img src="img/screenshot_08_alerts.png" alt="Alerts" loading="lazy" />
           <div class="slide-caption">
             <span class="label">Alerts — Cloud account monitoring and notifications</span>
-            <span class="counter">8 / 10</span>
+            <span class="right"><span class="counter">8 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -247,7 +314,7 @@
           <img src="img/screenshot_09_tfapply.png" alt="Terraform Apply" loading="lazy" />
           <div class="slide-caption">
             <span class="label">Terraform Apply — Real-time log streaming</span>
-            <span class="counter">9 / 10</span>
+            <span class="right"><span class="counter">9 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -255,7 +322,7 @@
           <img src="img/screenshot_10_AI_Governance.png" alt="AI Governance" loading="lazy" />
           <div class="slide-caption">
             <span class="label">AI Governance — LLM spend tracking, virtual keys, and model management</span>
-            <span class="counter">10 / 10</span>
+            <span class="right"><span class="counter">10 / 10</span><button class="fs-btn" type="button" title="Full screen (F)">&#x26F6; Full screen</button></span>
           </div>
         </div>
 
@@ -266,7 +333,22 @@
       <div class="swiper-pagination"></div>
     </div>
 
-    <p class="kbd-hint">Navigate with <kbd>←</kbd> <kbd>→</kbd> arrow keys</p>
+    <p class="kbd-hint"><kbd>←</kbd> <kbd>→</kbd> to navigate · <kbd>F</kbd> or click a screenshot for full screen</p>
+  </div>
+
+  <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-label="Screenshot in full screen">
+    <div class="viewer-bar">
+      <span class="label" id="viewer-label"></span>
+      <span class="controls">
+        <span id="viewer-counter"></span>
+        <button type="button" id="viewer-prev" title="Previous (←)">&#8592;</button>
+        <button type="button" id="viewer-next" title="Next (→)">&#8594;</button>
+        <button type="button" id="viewer-close" title="Close (Esc)">&#10005;</button>
+      </span>
+    </div>
+    <div class="viewer-body" id="viewer-body">
+      <img id="viewer-img" alt="" />
+    </div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.js"></script>
@@ -276,6 +358,63 @@
       keyboard: { enabled: true },
       pagination: { el: '.swiper-pagination', clickable: true },
       navigation: { nextEl: '.swiper-button-next', prevEl: '.swiper-button-prev' },
+    });
+
+    // Full screen viewer
+    const slides = Array.from(document.querySelectorAll('.swiper-slide:not(.swiper-slide-duplicate)'))
+      .map(function (el) {
+        return {
+          src: el.querySelector('img').getAttribute('src'),
+          alt: el.querySelector('img').getAttribute('alt'),
+          label: el.querySelector('.label').textContent
+        };
+      });
+    const viewer = document.getElementById('viewer');
+    const viewerImg = document.getElementById('viewer-img');
+    let current = 0;
+
+    function show(i) {
+      current = (i + slides.length) % slides.length;
+      viewerImg.src = slides[current].src;
+      viewerImg.alt = slides[current].alt;
+      document.getElementById('viewer-label').textContent = slides[current].label;
+      document.getElementById('viewer-counter').textContent = (current + 1) + ' / ' + slides.length;
+      document.getElementById('viewer-body').scrollTop = 0;
+    }
+
+    function openViewer(i) {
+      show(i);
+      viewer.classList.add('open');
+      swiper.keyboard.disable();
+      if (viewer.requestFullscreen) viewer.requestFullscreen().catch(function () {});
+    }
+
+    function closeViewer() {
+      viewer.classList.remove('open');
+      swiper.keyboard.enable();
+      swiper.slideToLoop(current, 0);
+      if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+    }
+
+    document.querySelectorAll('.swiper-slide img, .fs-btn').forEach(function (el) {
+      el.addEventListener('click', function () { openViewer(swiper.realIndex); });
+    });
+    document.getElementById('viewer-prev').addEventListener('click', function () { show(current - 1); });
+    document.getElementById('viewer-next').addEventListener('click', function () { show(current + 1); });
+    document.getElementById('viewer-close').addEventListener('click', closeViewer);
+
+    // Leaving browser full screen (e.g. Esc) also closes the viewer.
+    document.addEventListener('fullscreenchange', function () {
+      if (!document.fullscreenElement && viewer.classList.contains('open')) closeViewer();
+    });
+
+    document.addEventListener('keydown', function (e) {
+      const open = viewer.classList.contains('open');
+      if (!open && (e.key === 'f' || e.key === 'F')) { openViewer(swiper.realIndex); return; }
+      if (!open) return;
+      if (e.key === 'Escape') closeViewer();
+      else if (e.key === 'ArrowLeft') show(current - 1);
+      else if (e.key === 'ArrowRight') show(current + 1);
     });
   </script>
 </body>
