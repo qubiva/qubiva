@@ -596,25 +596,23 @@ if phase_enabled "validate"; then
     fi
 fi
 
-# Refresh (update state to match real infrastructure)
-if phase_enabled "refresh"; then
-    echo "Refreshing $TF_ENGINE state..."
-    $TF_ENGINE apply -refresh-only --auto-approve
-    refresh_exit=$?
-    if [[ -f /tmp/cancel_requested ]]; then
-        update_task_state "cancelled" "Stopped by user"
-        exit 0
-    fi
-    if [ $refresh_exit -ne 0 ]; then
-        handle_error "$TF_ENGINE refresh failed (exit code: $refresh_exit)"
-    fi
+# Run type, as in Terraform Cloud: destroy, refresh state (refresh without apply),
+# plan and apply, or plan only. Every plan refreshes state first, so a refresh run is a
+# refresh-only plan that, like apply and destroy, waits for approval before it is applied.
+refresh_only=false
+if phase_enabled "refresh" && ! phase_enabled "apply" && ! phase_enabled "destroy"; then
+    refresh_only=true
 fi
 
 # Plan — skipped when TF_PLAN_REQUEST_ID is set (apply phase downloads the saved binary instead)
-if [[ -z "$TF_PLAN_REQUEST_ID" ]] && (phase_enabled "plan" || phase_enabled "apply" || phase_enabled "destroy"); then
+if [[ -z "$TF_PLAN_REQUEST_ID" ]] && (phase_enabled "plan" || phase_enabled "apply" || phase_enabled "destroy" || $refresh_only); then
     echo "Generating $TF_ENGINE plan..."
     if phase_enabled "destroy"; then
+        echo "Run type: destroy"
         $TF_ENGINE plan -destroy -out=tfplan 2>&1 | tee /tmp/plan_output.txt
+    elif $refresh_only; then
+        echo "Run type: refresh state"
+        $TF_ENGINE plan -refresh-only -out=tfplan 2>&1 | tee /tmp/plan_output.txt
     else
         $TF_ENGINE plan -out=tfplan 2>&1 | tee /tmp/plan_output.txt
     fi
@@ -700,34 +698,21 @@ if [[ -z "$TF_PLAN_REQUEST_ID" ]] && (phase_enabled "plan" || phase_enabled "app
         $TF_ENGINE show -json tfplan > tfplan.json 2>/dev/null || true
     fi
     if [[ -f tfplan.json ]]; then
-        plan_summary_json=$(python3 - <<'PYEOF'
-import sys, json
-try:
-    with open("tfplan.json") as f:
-        data = json.load(f)
-    add = change = destroy = replace = 0
-    for c in data.get("resource_changes", []):
-        actions = set(c.get("change", {}).get("actions", []))
-        if not actions or actions <= {"no-op", "read"}:
-            continue
-        if "create" in actions and "delete" in actions:
-            replace += 1
-        elif "create" in actions:
-            add += 1
-        elif "update" in actions:
-            change += 1
-        elif "delete" in actions:
-            destroy += 1
-    print(json.dumps({"add": add, "change": change, "destroy": destroy, "replace": replace}))
-except Exception:
-    print("{}")
-PYEOF
-        ) || plan_summary_json="{}"
+        # Count resource changes with jq (the image has no Python).
+        plan_summary_json=$(jq -c '
+            reduce ([.resource_changes[]? | (.change.actions // [])][]) as $a
+                ({add: 0, change: 0, destroy: 0, replace: 0};
+                 if ($a | index("create")) and ($a | index("delete")) then .replace += 1
+                 elif ($a | index("create")) then .add += 1
+                 elif ($a | index("update")) then .change += 1
+                 elif ($a | index("delete")) then .destroy += 1
+                 else . end)' tfplan.json 2>/dev/null) || plan_summary_json="{}"
+        [[ -n "$plan_summary_json" ]] || plan_summary_json="{}"
     fi
 
-    # Only gate for approval if the run intends to apply or destroy.
+    # Only gate for approval if the run intends to apply, destroy or refresh state.
     # Plan-only runs (TF_PHASES=plan or validate,plan) complete immediately.
-    if phase_enabled "apply" || phase_enabled "destroy"; then
+    if phase_enabled "apply" || phase_enabled "destroy" || $refresh_only; then
         echo "Plan complete — uploading artifact for approval gate..."
         upload_plan_artifact || echo "Warning: failed to upload plan artifact"
         update_task_state "planned" || handle_error "Failed to set state to planned"

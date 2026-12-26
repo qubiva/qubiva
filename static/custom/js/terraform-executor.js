@@ -9,6 +9,7 @@ $(function () {
 
     let currentPage = 1;
     let websocket;
+    let wsEverConnected = false; // a later onopen is a reconnect → re-read the list
 
     function loadWorkspaceLockStatus() {
         $.ajax({
@@ -258,12 +259,24 @@ $(function () {
 
     loadWorkspaceLockStatus();
     
-    // Form submission with phase validation
+    // Run type picker (as in Terraform Cloud). A destroy run gets a red button.
+    function updateRunTypeButton() {
+        const isDestroy = $('input[name="run-type"]:checked').val() === 'destroy';
+        $('#execute-btn')
+            .toggleClass('btn-danger', isDestroy)
+            .toggleClass('btn-primary', !isDestroy)
+            .text(isDestroy ? 'Queue destroy plan' : 'Start run');
+    }
+    $('input[name="run-type"]').on('change', updateRunTypeButton);
+    updateRunTypeButton();
+
+    // Form submission
     $('#terraform-form').on('submit', function(e) {
         e.preventDefault();
 
-        if ($('input[name="terraform-phases"]:checked').length === 0) {
-            toastr.error('Please select at least one Terraform phase');
+        const runType = $('input[name="run-type"]:checked').val();
+        if (!runType) {
+            toastr.error('Please select a run type');
             return false;
         }
 
@@ -275,11 +288,16 @@ $(function () {
         $submitButton.prop('disabled', true).append($spinner);
         
 
-        // Collect selected Terraform phases
-        var selectedPhases = [];
-        $('input[name="terraform-phases"]:checked').each(function() {
-            selectedPhases.push($(this).val());
-        });
+        // Phases for the chosen run type; validate is an optional first step.
+        var selectedPhases = {
+            apply: ['plan', 'apply'],
+            plan: ['plan'],
+            refresh: ['refresh'],
+            destroy: ['destroy']
+        }[runType];
+        if ($('#run-validate').is(':checked')) {
+            selectedPhases = ['validate'].concat(selectedPhases);
+        }
 
         var timeoutValue = $('#task-timeout').val().trim();
         var parsedTimeout = timeoutValue ? parseInt(timeoutValue) : null;
@@ -355,8 +373,18 @@ $(function () {
         });
     });
 
-    // Load Terraform runs
-    function loadTerraformRuns(page = 1, callback) {
+    // True when the list shows a run that is still active (queued, running, awaiting approval).
+    function hasActiveRuns() {
+        return $('.run-item').filter(function() {
+            const $status = $(this).find('.run-status');
+            const text = $status.text().trim().toLowerCase();
+            return text.includes('in progress') || text.includes('queued') || text.includes('awaiting approval') ||
+                   $status.hasClass('status-planned') || $status.find('.custom-spinner').length > 0;
+        }).length > 0;
+    }
+
+    // Load Terraform runs. reconnect=false only re-reads the list (keeps the live socket).
+    function loadTerraformRuns(page = 1, callback, reconnect = true) {
         console.log(`Loading Terraform runs for page ${page}`);
         $.ajax({
             url: `/api/v1/projects/${projectName}/workspaces/${workspaceName}/runs`,
@@ -367,7 +395,7 @@ $(function () {
                 currentPage = page;
                 updateRunsList(response.runs);
                 updatePagination(response.total_pages, page);
-                setupWebSocket();
+                if (reconnect) setupWebSocket();
                 if (callback) callback(true);
             },
             error: function(xhr) {
@@ -409,18 +437,18 @@ $(function () {
                 sourceBadge = `<span class="badge badge-secondary ml-1" title="Triggered by GitHub push${shaLabel ? ' · ' + shaLabel : ''}"><i class="fab fa-github mr-1"></i>Push${shaLabel ? ' · ' + shaLabel : ''}</span>`;
             }
 
-            var approvalActions = isPlanned ? `
-                <button class="btn btn-success btn-sm approve-run-btn ml-1" data-request-id="${run.request_id}" title="Approve plan and proceed with apply">Approve</button>
-                <button class="btn btn-danger btn-sm reject-run-btn ml-1" data-request-id="${run.request_id}" title="Reject plan">Reject</button>
-                <button class="btn btn-secondary btn-sm view-plan-btn ml-1" data-request-id="${run.request_id}" title="View plan output">Plan Output</button>
-            ` : '';
+            var runType = Qubiva.tfRunType(run.phases, isSpeculative);
+            var isDestroy = runType.key === 'destroy';
+            var approvalActions = isPlanned ? approvalButtonsHtml(run.request_id, runType.key) : '';
 
             $runsList.append(`
-                <div class="run-item" data-request-id="${run.request_id}" data-is-speculative="${isSpeculative}">
+                <div class="run-item${isDestroy ? ' run-item-destroy' : ''}" data-request-id="${run.request_id}" data-run-type="${runType.key}" data-is-speculative="${isSpeculative}" style="border-left:4px solid ${isDestroy ? '#dc3545' : 'transparent'};">
                     <div class="run-id" title="${run.request_id}">${truncatedId}</div>
                     <div class="run-account-repo">
-                        ${run.requested_by_user || run.requested_by || 'Unknown User'} •
-                        ${run.phases ? run.phases.join(', ') : 'Standard Run'}
+                        <div class="font-weight-bold">${runType.label}</div>
+                        <small class="text-muted">
+                            ${Qubiva.escapeHtml(run.requested_by_user || run.requested_by || 'Unknown User')}${runType.phases ? ' · ' + Qubiva.escapeHtml(runType.phases.split(', ').join(' → ')) : ''}
+                        </small>
                         ${sourceBadge}
                     </div>
                     <div class="run-status-container">
@@ -544,6 +572,10 @@ $(function () {
                     } else {
                         console.log("No active runs found to track");
                     }
+                    // A reconnect (not the first connection): updates sent while disconnected
+                    // are not replayed, so re-read the list once.
+                    if (wsEverConnected) loadTerraformRuns(currentPage, null, false);
+                    wsEverConnected = true;
                 } catch (error) {
                     console.error("Error in WebSocket onopen handler:", error, error.stack);
                 }
@@ -635,11 +667,7 @@ $(function () {
                     $(`#plan-output-${requestId}`).remove();
                 } else if ($runItem.find('.approve-run-btn').length === 0 && $runItem.data('is-speculative') !== true && $runItem.attr('data-is-speculative') !== 'true') {
                     // Transitioned INTO planned (non-speculative) — add approval buttons dynamically
-                    $runItem.find('.run-actions').append(`
-                        <button class="btn btn-success btn-sm approve-run-btn ml-1" data-request-id="${requestId}">Approve</button>
-                        <button class="btn btn-danger btn-sm reject-run-btn ml-1" data-request-id="${requestId}">Reject</button>
-                        <button class="btn btn-secondary btn-sm view-plan-btn ml-1" data-request-id="${requestId}">Plan Output</button>
-                    `);
+                    $runItem.find('.run-actions').append(approvalButtonsHtml(requestId, $runItem.attr('data-run-type')));
                     $runItem.after(`<div class="plan-output-panel collapse" id="plan-output-${requestId}"><pre class="plan-output-text bg-dark text-light p-3 m-2 rounded" style="max-height:400px;overflow:auto;white-space:pre-wrap;font-size:0.8em;">Loading plan output...</pre></div>`);
                 }
 
@@ -654,9 +682,36 @@ $(function () {
 
     var _pendingApprovalId = null;
     var _pendingRejectId = null;
+    var _pendingApprovalLabel = 'Approve';
+
+    // Approve / Reject / Plan Output buttons for a run awaiting approval. A destroy run
+    // gets a red "Approve & Destroy" (as in Terraform Cloud's destroy runs).
+    function approvalButtonsHtml(requestId, runTypeKey) {
+        var isDestroy = runTypeKey === 'destroy';
+        var approve = isDestroy
+            ? `<button class="btn btn-danger btn-sm approve-run-btn ml-1" data-request-id="${requestId}" data-run-type="destroy" title="Approve the plan and destroy the resources"><i class="fas fa-exclamation-triangle mr-1"></i>Approve &amp; Destroy</button>`
+            : `<button class="btn btn-success btn-sm approve-run-btn ml-1" data-request-id="${requestId}" data-run-type="${runTypeKey || 'apply'}" title="Approve the plan and apply it">Approve</button>`;
+        return `
+            ${approve}
+            <button class="btn ${isDestroy ? 'btn-outline-secondary' : 'btn-danger'} btn-sm reject-run-btn ml-1" data-request-id="${requestId}" title="Reject plan">Reject</button>
+            <button class="btn btn-secondary btn-sm view-plan-btn ml-1" data-request-id="${requestId}" title="View plan output">Plan Output</button>
+        `;
+    }
+
+    // Wording of the approval dialog for each run type.
+    var approvalText = {
+        apply:   { title: 'Approve Plan', body: 'Approve this plan and apply it? This will make changes to your infrastructure.', button: 'Approve &amp; Apply', cls: 'btn-success' },
+        refresh: { title: 'Approve State Refresh', body: 'Approve this plan and update the saved state to match real infrastructure? No resources are changed.', button: 'Approve &amp; Refresh State', cls: 'btn-success' },
+        destroy: { title: 'Approve Destroy', body: '<strong class="text-danger">This permanently destroys the resources managed by this workspace.</strong> Review the plan before you continue.', button: '<i class="fas fa-exclamation-triangle mr-1"></i>Approve &amp; Destroy', cls: 'btn-danger' }
+    };
 
     $(document).on('click', '.approve-run-btn', function() {
         _pendingApprovalId = $(this).data('request-id');
+        var text = approvalText[$(this).attr('data-run-type')] || approvalText.apply;
+        _pendingApprovalLabel = $(this).html();
+        $('#approveConfirmModal .modal-title').text(text.title);
+        $('#approveConfirmModal .modal-body').html(text.body);
+        $('#confirmApproveBtn').removeClass('btn-success btn-danger').addClass(text.cls).html(text.button);
         $('#approveConfirmModal').modal('show');
     });
 
@@ -673,14 +728,15 @@ $(function () {
             url: `/api/v1/projects/${projectName}/workspaces/${workspaceName}/runs/${requestId}/approve`,
             method: 'POST',
             success: function() {
-                toastr.success('Plan approved. Apply phase started.', 'Approved');
+                var isDestroy = $btn.attr('data-run-type') === 'destroy';
+                toastr.success(isDestroy ? 'Destroy approved. Destroying resources.' : 'Plan approved. Apply phase started.', 'Approved');
                 $btn.closest('.run-item').find('.approve-run-btn, .reject-run-btn, .view-plan-btn').remove();
                 $(`#plan-output-${requestId}`).remove();
             },
             error: function(xhr) {
                 var msg = (xhr.responseJSON && xhr.responseJSON.detail) ? xhr.responseJSON.detail : 'Failed to approve plan';
                 toastr.error(msg, 'Error');
-                $btn.prop('disabled', false).text('Approve');
+                $btn.prop('disabled', false).html(_pendingApprovalLabel);
             }
         });
     });
@@ -773,4 +829,22 @@ $(function () {
             websocket.close();
         }
     });
+
+    // Pages restored by Back/Forward are reloaded by session_manager.js.
+
+    // Coming back to the tab: catch up if a run might have changed meanwhile.
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible' && hasActiveRuns()) {
+            loadTerraformRuns(currentPage, null, false);
+        }
+    });
+
+    // Safety net: live updates are pushed over the WebSocket, but a dropped connection or
+    // a missed message must never leave a run stuck. While a run is active, re-read the
+    // list every 15 seconds (without touching the socket).
+    setInterval(function() {
+        if (document.visibilityState === 'visible' && hasActiveRuns()) {
+            loadTerraformRuns(currentPage, null, false);
+        }
+    }, 15000);
 });
