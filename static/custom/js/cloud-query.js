@@ -704,6 +704,18 @@ $(function () {
     // WebSocket connections stored by request type
     let websockets = {};
     let websocketsInitialized = false;
+    // Request types whose socket has connected before: a later open is a reconnect,
+    // after which the list is reloaded (updates sent while disconnected are not replayed).
+    const everConnected = {};
+
+    // True when the list shows a run that is still queued or in progress.
+    function hasActiveRuns() {
+        return $('.run-item').filter(function() {
+            const $status = $(this).find('.run-status');
+            const text = $status.text().trim().toLowerCase();
+            return text.includes('in progress') || text.includes('queued') || $status.find('.custom-spinner').length > 0;
+        }).length > 0;
+    }
 
     function setupWebSocket() {
         console.log("Setting up WebSocket connections");
@@ -810,6 +822,13 @@ $(function () {
             
             ws.onopen = function() {
                 console.log(`WebSocket connection opened for ${requestType}`);
+                if (everConnected[requestType]) {
+                    // Reconnected: reload the list so states changed while disconnected show up.
+                    everConnected[requestType] = true;
+                    refreshQueryRuns(currentPage);
+                    return;
+                }
+                everConnected[requestType] = true;
                 try {
                     const runItems = $('.run-item');
                     console.log(`Found run items: ${runItems.length}`);
@@ -1128,4 +1147,22 @@ $(function () {
             if (ws) ws.close();
         });
     });
+
+    // Pages restored by Back/Forward are reloaded by session_manager.js.
+
+    // Coming back to the tab: catch up if a run might have changed meanwhile.
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible' && hasActiveRuns()) {
+            refreshQueryRuns(currentPage);
+        }
+    });
+
+    // Safety net: live updates are pushed over WebSockets, but a dropped connection or a
+    // missed message must never leave a run stuck as "In Progress". While a run is
+    // active, re-read the list every 15 seconds.
+    setInterval(function() {
+        if (document.visibilityState === 'visible' && hasActiveRuns()) {
+            refreshQueryRuns(currentPage);
+        }
+    }, 15000);
 });

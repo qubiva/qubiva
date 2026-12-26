@@ -91,21 +91,32 @@
     <form id="terraform-form">
       <!-- GIT REPO SELECTION REMOVED - Now comes from workspace configuration -->
       <div class="form-group">
-        <label>{{ iac_engine_label }} Phases</label>
-        <div class="checkbox">
-          <label><input type="checkbox" name="terraform-phases" value="validate"> Validate</label>
+        <label>Run type</label>
+        <div class="custom-control custom-radio mb-2">
+          <input type="radio" class="custom-control-input" id="run-type-apply" name="run-type" value="apply" checked>
+          <label class="custom-control-label" for="run-type-apply">Plan and apply
+            <small class="d-block text-muted">Plan changes, then apply them after approval.</small></label>
         </div>
-        <div class="checkbox">
-          <label><input type="checkbox" name="terraform-phases" value="plan"> Plan</label>
+        <div class="custom-control custom-radio mb-2">
+          <input type="radio" class="custom-control-input" id="run-type-plan" name="run-type" value="plan">
+          <label class="custom-control-label" for="run-type-plan">Plan only
+            <small class="d-block text-muted">Show what would change. Nothing is applied.</small></label>
         </div>
-        <div class="checkbox">
-          <label><input type="checkbox" name="terraform-phases" value="refresh"> Refresh</label>
+        <div class="custom-control custom-radio mb-2">
+          <input type="radio" class="custom-control-input" id="run-type-refresh" name="run-type" value="refresh">
+          <label class="custom-control-label" for="run-type-refresh">Refresh state
+            <small class="d-block text-muted">Update the state to match real infrastructure, after approval. No resources are changed.</small></label>
         </div>
-        <div class="checkbox">
-          <label><input type="checkbox" name="terraform-phases" value="apply"> Apply</label>
+        <div class="custom-control custom-radio mb-2">
+          <input type="radio" class="custom-control-input" id="run-type-destroy" name="run-type" value="destroy">
+          <label class="custom-control-label text-danger" for="run-type-destroy"><i class="fas fa-exclamation-triangle mr-1"></i>Destroy
+            <small class="d-block text-muted">Plan the destruction of all resources managed by this workspace, then destroy them after approval.</small></label>
         </div>
-        <div class="checkbox">
-          <label><input type="checkbox" name="terraform-phases" value="destroy"> Destroy</label>
+      </div>
+      <div class="form-group">
+        <div class="custom-control custom-checkbox">
+          <input type="checkbox" class="custom-control-input" id="run-validate" checked>
+          <label class="custom-control-label" for="run-validate">Validate the configuration first</label>
         </div>
       </div>
       <div class="form-group">
@@ -113,7 +124,7 @@
         <input type="number" class="form-control" id="task-timeout" min="1" placeholder="Default: 2 hours">
         <small class="form-text text-muted">Optional: Set custom timeout in hours for this task</small>
       </div>
-      <button type="submit" id="execute-btn" class="btn btn-primary">Execute</button>
+      <button type="submit" id="execute-btn" class="btn btn-primary">Start run</button>
     </form>
   </div>
 </div>
@@ -246,5 +257,5 @@
 <script src="{{ static_content_url }}/static/plugins/select2/js/select2.full.min.js"></script>
 <!-- Toastr -->
 <script src="{{ static_content_url }}/static/plugins/toastr/toastr.min.js"></script>
-<script src="{{ static_content_url }}/static/custom/js/terraform-executor.js?v=4"></script>
+<script src="{{ static_content_url }}/static/custom/js/terraform-executor.js?v=8"></script>
 {% endblock %}

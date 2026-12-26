@@ -90,7 +90,7 @@ $(document).ready(function () {
                     $('#stop-execution').addClass('d-none');
                     $('#cancel-queued').addClass('d-none');
                     if (workspaceName) {
-                        showApprovalPanel(request.request_id);
+                        showApprovalPanel(request.request_id, Qubiva.tfRunType(request.phases, request.is_speculative).key, request.plan_summary);
                         wasPlanned = true;
                     }
                 } else if (state === 'queued') {
@@ -174,8 +174,55 @@ $(document).ready(function () {
         }
     }
 
+    // Wording of the approval panel and dialog for each run type (as in Terraform Cloud,
+    // a destroy run is approved with a red "Approve & Destroy").
+    function approvalWording(runTypeKey, planSummary) {
+        if (runTypeKey === 'destroy') {
+            const n = planSummary && planSummary.destroy;
+            const what = n ? `${n} resource${n === 1 ? '' : 's'}` : 'the resources managed by this workspace';
+            return {
+                destroy: true,
+                title: '<i class="fas fa-exclamation-triangle mr-2"></i>Awaiting Destroy Approval',
+                text: `<strong>This is a destroy run.</strong> Approving it permanently destroys ${what}. Review the plan before you continue.`,
+                button: '<i class="fas fa-exclamation-triangle mr-1"></i>Approve &amp; Destroy',
+                modalTitle: 'Approve Destroy',
+                modalBody: `<strong class="text-danger">This permanently destroys ${what}.</strong> This can't be undone.`
+            };
+        }
+        if (runTypeKey === 'refresh') {
+            return {
+                destroy: false,
+                title: '<i class="fas fa-lock mr-2 text-warning"></i>Awaiting Refresh Approval',
+                text: 'This refresh-only plan shows how the real infrastructure differs from the saved state. Approving it updates the state to match. No resources are changed.',
+                button: '<i class="fas fa-check mr-1"></i>Approve &amp; Refresh State',
+                modalTitle: 'Approve State Refresh',
+                modalBody: 'Update the saved state to match real infrastructure? No resources are changed.'
+            };
+        }
+        return {
+            destroy: false,
+            title: '<i class="fas fa-lock mr-2 text-warning"></i>Awaiting Plan Approval',
+            text: 'This plan has completed. Review the plan output and approve or reject it before infrastructure changes are applied.',
+            button: '<i class="fas fa-check mr-1"></i>Approve &amp; Apply',
+            modalTitle: 'Approve Plan',
+            modalBody: 'Are you sure you want to <strong>approve</strong> this plan and proceed with apply? This will make changes to your infrastructure.'
+        };
+    }
+
     // Show the approval panel and load plan output
-    function showApprovalPanel(requestId) {
+    function showApprovalPanel(requestId, runTypeKey, planSummary) {
+        const w = approvalWording(runTypeKey, planSummary);
+        $('#plan-approval-header').css(w.destroy
+            ? { background: '#f8d7da', borderColor: '#dc3545', color: '#721c24' }
+            : { background: '#fff3cd', borderColor: '#ffc107', color: '' });
+        $('#plan-approval-title').html(w.title);
+        $('#plan-approval-text').html(w.text);
+        $('#logs-approve-btn').removeClass('btn-success btn-danger').addClass(w.destroy ? 'btn-danger' : 'btn-success').html(w.button);
+        $('#logs-reject-btn').removeClass('btn-danger btn-outline-secondary').addClass(w.destroy ? 'btn-outline-secondary' : 'btn-danger');
+        $('#logsApproveModalTitle').text(w.modalTitle);
+        $('#logsApproveModalBody').html(w.modalBody);
+        $('#logsConfirmApproveBtn').removeClass('btn-success btn-danger').addClass(w.destroy ? 'btn-danger' : 'btn-success').html(w.button);
+        $('#logs-approve-btn').data('label', w.button);
         if ($('#plan-approval-panel').hasClass('d-none')) {
             $('#plan-approval-panel').removeClass('d-none');
         }
@@ -308,7 +355,7 @@ $(document).ready(function () {
                 wasPlanned = true; // so reconnect triggers on next "in progress" poll
             },
             error: function (xhr) {
-                $btn.prop('disabled', false).html('<i class="fas fa-check mr-1"></i>Approve &amp; Apply');
+                $btn.prop('disabled', false).html($btn.data('label') || '<i class="fas fa-check mr-1"></i>Approve &amp; Apply');
                 toastr.error(Qubiva.extractError(xhr, 'Failed to approve plan'), 'Error');
             }
         });
@@ -388,10 +435,21 @@ $(document).ready(function () {
 
         $('#tf-run-meta').removeClass('d-none');
 
-        // Status banner
+        // Run type and phases
+        const runType = Qubiva.tfRunType(request.phases, request.is_speculative);
+        $('#tf-run-type').html(runType.badge);
+        $('#tf-phases').text(runType.phases || '—');
+
+        // Status banner (the "completed" wording depends on the run type)
+        const doneText = {
+            plan: 'Planned and finished',
+            apply: 'Apply completed successfully',
+            refresh: 'State refreshed successfully',
+            destroy: 'Destroy completed successfully'
+        }[runType.key];
         const state = (request.state || '').toLowerCase();
         const stateMap = {
-            'completed':         { cls: 'tf-status-success',   icon: 'fa-check-circle',   text: 'Apply completed successfully' },
+            'completed':         { cls: 'tf-status-success',   icon: 'fa-check-circle',   text: doneText },
             'execution failed':  { cls: 'tf-status-error',     icon: 'fa-times-circle',   text: 'Execution failed' },
             'failed':            { cls: 'tf-status-error',     icon: 'fa-times-circle',   text: 'Execution failed' },
             'rejected':          { cls: 'tf-status-discarded', icon: 'fa-ban',             text: 'Plan discarded' },

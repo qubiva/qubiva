@@ -244,3 +244,13 @@ $(document).ready(function() {
         stopSessionMonitoring();
     });
 });
+
+// Back/forward navigation can show a frozen snapshot of a page instead of loading it
+// (the browser's back/forward cache). The snapshot's live connections are closed and its
+// data is from when the user left, so job statuses would stay stale until a manual
+// refresh. Every dashboard page loads this file, so reload any page restored that way.
+window.addEventListener('pageshow', function(e) {
+    if (e.persisted) {
+        window.location.reload();
+    }
+});

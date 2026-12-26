@@ -245,8 +245,29 @@ class Models:
         credentials: 'Models.AzureCredentials'
 
     class TerraformExecutePayload(BaseModel):
+        """A run request. The phases decide the run type, as in Terraform Cloud:
+        plan only (plan), plan and apply (apply), refresh state (refresh) or destroy
+        (destroy); validate is an optional first step and init always runs."""
         phases: List[str]
         task_timeout_hours: Optional[int] = 2
+
+        @field_validator("phases")
+        @classmethod
+        def check_phases(cls, phases):
+            allowed = ["init", "validate", "plan", "refresh", "apply", "destroy"]
+            phases = [p.strip().lower() for p in phases if p and p.strip()]
+            unknown = sorted(set(phases) - set(allowed))
+            if unknown:
+                raise ValueError(f"Unknown phase(s): {', '.join(unknown)}. Allowed: {', '.join(allowed)}")
+            if not phases:
+                raise ValueError("Select a run type")
+            if "destroy" in phases and ("apply" in phases or "refresh" in phases):
+                raise ValueError("A destroy run can't also apply or refresh. Start them as separate runs.")
+            if "apply" in phases and "refresh" in phases:
+                # Older clients sent refresh with apply. Every plan already refreshes,
+                # so drop the separate (unapproved) state refresh.
+                phases = [p for p in phases if p != "refresh"]
+            return [p for p in allowed if p in phases]
 
     class TerraformExecuteGCP(CloudProviderBase):
         cloud_provider: Literal['gcp'] = 'gcp'

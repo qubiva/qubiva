@@ -75,11 +75,11 @@
 
 <!-- Plan Approval Panel — shown only for Terraform runs in 'planned' state -->
 <div id="plan-approval-panel" class="card d-none">
-  <div class="card-header" style="background:#fff3cd;border-color:#ffc107;">
-    <h3 class="card-title"><i class="fas fa-lock mr-2 text-warning"></i>Awaiting Plan Approval</h3>
+  <div class="card-header" id="plan-approval-header" style="background:#fff3cd;border-color:#ffc107;">
+    <h3 class="card-title" id="plan-approval-title"><i class="fas fa-lock mr-2 text-warning"></i>Awaiting Plan Approval</h3>
   </div>
   <div class="card-body">
-    <p class="mb-3">This Terraform plan has completed. Review the plan output and approve or reject before infrastructure changes are applied.</p>
+    <p class="mb-3" id="plan-approval-text">This Terraform plan has completed. Review the plan output and approve or reject before infrastructure changes are applied.</p>
     <div id="plan-output-section" class="mb-3 d-none">
       <h6>Plan Output</h6>
       <pre id="plan-output-text" class="bg-dark text-light p-2 rounded" style="max-height:300px;overflow-y:auto;font-size:12px;white-space:pre-wrap;"></pre>
@@ -95,10 +95,10 @@
   <div class="modal-dialog modal-dialog-centered" role="document">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title">Approve Plan</h5>
+        <h5 class="modal-title" id="logsApproveModalTitle">Approve Plan</h5>
         <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
       </div>
-      <div class="modal-body">Are you sure you want to <strong>approve</strong> this plan and proceed with apply? This will make changes to your infrastructure.</div>
+      <div class="modal-body" id="logsApproveModalBody">Are you sure you want to <strong>approve</strong> this plan and proceed with apply? This will make changes to your infrastructure.</div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
         <button type="button" class="btn btn-success" id="logsConfirmApproveBtn">Approve &amp; Apply</button>
@@ -172,6 +172,14 @@
     <!-- Metadata rows -->
     <div class="tf-meta-grid">
       <div class="tf-meta-row">
+        <span class="tf-meta-label">Run type</span>
+        <span class="tf-meta-value" id="tf-run-type">—</span>
+      </div>
+      <div class="tf-meta-row">
+        <span class="tf-meta-label">Phases</span>
+        <span class="tf-meta-value" id="tf-phases">—</span>
+      </div>
+      <div class="tf-meta-row">
         <span class="tf-meta-label">Trigger</span>
         <span class="tf-meta-value" id="tf-trigger-badge">—</span>
       </div>
@@ -239,7 +247,7 @@
       console.error("AnsiUp failed to load.");
   }
 </script>
-<script src="{{ static_content_url }}/static/custom/js/logs_viewer.js?v=4"></script> 
+<script src="{{ static_content_url }}/static/custom/js/logs_viewer.js?v=5"></script> 
 <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.7.0/lib/xterm-addon-fit.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xterm-addon-search@0.13.0/lib/xterm-addon-search.min.js"></script>
