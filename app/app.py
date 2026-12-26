@@ -418,9 +418,14 @@ async def custom_403_handler(request: Request, exc: StarletteHTTPException):
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
-    # For all other paths, return a standard FastAPI 404 response
+    # For all other paths, return JSON. Keep the reason in "detail" so pages
+    # can show it (all 403 details are written for users).
+    detail = getattr(exc, "detail", None)
+    if not isinstance(detail, str) or not detail:
+        detail = "You don't have permission to do this."
     return JSONResponse(
-        status_code=status.HTTP_403_FORBIDDEN, content={"message": "Access denied."}
+        status_code=status.HTTP_403_FORBIDDEN,
+        content={"message": "Access denied.", "detail": detail},
     )
 
 

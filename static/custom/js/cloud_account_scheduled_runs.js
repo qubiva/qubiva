@@ -196,7 +196,7 @@ $(document).ready(function() {
                                 <a href="#" class="btn btn-link text-primary p-0 schedule-action view-schedule" data-schedule="${scheduleId}">
                                     <i class="fas fa-eye"></i>
                                 </a>
-                                <a href="#" class="btn btn-link text-danger p-0 delete-schedule schedule-action" data-schedule="${scheduleId}">
+                                <a href="#" data-permission='["project_cloud_account_query_schedule_delete"]' class="btn btn-link text-danger p-0 delete-schedule schedule-action" data-schedule="${scheduleId}">
                                     <i class="fas fa-trash-alt"></i>
                                 </a>
                             </div>
@@ -261,7 +261,7 @@ $(document).ready(function() {
                             <a href="#" class="btn btn-link text-primary p-0 schedule-action view-schedule" data-schedule="${scheduleId}">
                                 <i class="fas fa-eye"></i>
                             </a>
-                            <a href="#" class="btn btn-link text-danger p-0 delete-schedule schedule-action" data-schedule="${scheduleId}">
+                            <a href="#" data-permission='["project_cloud_account_query_schedule_delete"]' class="btn btn-link text-danger p-0 delete-schedule schedule-action" data-schedule="${scheduleId}">
                                 <i class="fas fa-trash-alt"></i>
                             </a>
                         </div>

@@ -476,10 +476,10 @@ class Models:
         error: Optional[str] = None
 
     class userStats(BaseModel):
-        username: str
+        username: Optional[str] = None  # ignored: stats are for the logged-in user
 
     class userStatsforProject(BaseModel):
-        username: str
+        username: Optional[str] = None  # ignored: stats are for the logged-in user
 
     class SSOConfigUpdate(BaseModel):
         """Model for SSO configuration."""

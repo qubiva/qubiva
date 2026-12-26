@@ -88,6 +88,23 @@ async def get_roles(user: dict = Depends(authenticate_http_user)):
 
 
 # Project-related endpoints
+async def _with_my_permissions(user: dict, projects: dict) -> dict:
+    """Add each project's permissions for this user, so list pages can grey
+    out actions per project (the page itself only knows org permissions)."""
+    org_roles = user.get("org_roles") or []
+    for name, details in (projects or {}).items():
+        if not isinstance(details, dict):
+            continue
+        ok, roles = await project_manager.get_user_roles_by_project(
+            user["username"], name, is_org_user=bool(org_roles)
+        )
+        perms = set(rbac._get_user_permissions(org_roles, roles if ok and isinstance(roles, list) else []))
+        if ok:
+            perms.add("project_get")  # every member can view the project
+        details["my_permissions"] = sorted(perms)
+    return projects
+
+
 @router.get("/api/v1/projects")
 async def get_projects(user: dict = Depends(authenticate_http_user)):
     if user["org_roles"]:
@@ -98,7 +115,7 @@ async def get_projects(user: dict = Depends(authenticate_http_user)):
             username=user["username"], is_org_user=True
         )
         if success:
-            return projects_and_roles
+            return await _with_my_permissions(user, projects_and_roles)
     if user["projects"]:
         (
             success,
@@ -107,7 +124,7 @@ async def get_projects(user: dict = Depends(authenticate_http_user)):
             username=user["username"], project_names=user["projects"]
         )
         if success:
-            return projects_and_roles
+            return await _with_my_permissions(user, projects_and_roles)
     return False
 
 

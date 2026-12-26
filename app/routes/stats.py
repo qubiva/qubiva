@@ -3,6 +3,7 @@ Stats and OpenAPI docs routes for Qubiva.
 """
 
 import logging
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.openapi.utils import get_openapi
@@ -11,6 +12,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from app.deps import stats_provider
 from app.models import Models
 from app.auth_helpers import authenticate_http_user
+from app.decorators import permissions
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -18,12 +20,17 @@ router = APIRouter()
 
 
 @router.post("/api/v1/stats/user")
-async def get_global_stats(user_stats_request: Models.userStats):
+async def get_global_stats(
+    user_stats_request: Optional[Models.userStats] = None,
+    user: dict = Depends(authenticate_http_user),
+):
     """
     Return some useful stats to display on Dashboard home.
+
+    Always for the logged-in user; a username in the body is ignored.
     """
     try:
-        stats = await stats_provider.get_user_dashboard_stats(user_stats_request.username)
+        stats = await stats_provider.get_user_dashboard_stats(user["username"])
         logger.debug(stats)
         # Check if stats exist
         if not stats:
@@ -37,12 +44,20 @@ async def get_global_stats(user_stats_request: Models.userStats):
 
 
 @router.post("/api/v1/projects/{project_name}/stats")
-async def get_project_stats(project_name: str, user_stats_request: Models.userStatsforProject):
+@permissions(["project_get"])
+async def get_project_stats(
+    project_name: str,
+    user_stats_request: Optional[Models.userStatsforProject] = None,
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
+):
     """
     Return some useful stats to display on Dashboard home.
+
+    Project members only, and always for the logged-in user.
     """
     try:
-        stats = await stats_provider.get_project_overview(project_name, user_stats_request.username)
+        stats = await stats_provider.get_project_overview(project_name, user["username"])
         logger.debug(stats)
         # Check if stats exist
         if not stats:

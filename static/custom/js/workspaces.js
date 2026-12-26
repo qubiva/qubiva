@@ -84,10 +84,10 @@ $(document).ready(function() {
                                 <a href="/dashboard/projects/${projectName}/workspaces/${encodeURIComponent(name)}" class="workspace-action view-action" title="View Workspace">
                                     <i class="fas fa-eye"></i>
                                 </a>
-                                <a href="/dashboard/projects/${projectName}/workspaces/${encodeURIComponent(name)}/edit" class="workspace-action edit-action" title="Edit Workspace">
+                                <a href="/dashboard/projects/${projectName}/workspaces/${encodeURIComponent(name)}/edit" class="workspace-action edit-action" data-permission='["project_workspace_edit"]' title="Edit Workspace">
                                     <i class="fas fa-edit"></i>
                                 </a>
-                                <button class="workspace-action delete-action" data-workspace="${name}" title="Delete Workspace">
+                                <button class="workspace-action delete-action" data-permission='["project_workspace_delete"]' data-workspace="${name}" title="Delete Workspace">
                                     <i class="fas fa-trash-alt"></i>
                                 </button>
                             </div>
@@ -114,10 +114,10 @@ $(document).ready(function() {
                             <a href="/dashboard/projects/${projectName}/workspaces/${encodeURIComponent(name)}" class="workspace-action view-action" title="View Workspace">
                                 <i class="fas fa-eye"></i>
                             </a>
-                            <a href="/dashboard/projects/${projectName}/workspaces/${encodeURIComponent(name)}/edit" class="workspace-action edit-action" title="Edit Workspace">
+                            <a href="/dashboard/projects/${projectName}/workspaces/${encodeURIComponent(name)}/edit" class="workspace-action edit-action" data-permission='["project_workspace_edit"]' title="Edit Workspace">
                                 <i class="fas fa-edit"></i>
                             </a>
-                            <button class="workspace-action delete-action" data-workspace="${name}" title="Delete Workspace">
+                            <button class="workspace-action delete-action" data-permission='["project_workspace_delete"]' data-workspace="${name}" title="Delete Workspace">
                                 <i class="fas fa-trash-alt"></i>
                             </button>
                         </div>

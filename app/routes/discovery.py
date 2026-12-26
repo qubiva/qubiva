@@ -23,6 +23,7 @@ from app.deps import (
     get_scheduler,
 )
 from app.models import Models
+from app.access import require_request_in_project
 from app.auth_helpers import authenticate_http_user
 from app.auth.cloud_auth import MultiCloudAuthentication
 from app.decorators import permissions, track_request, schedulable_endpoint, validate_resource
@@ -75,6 +76,7 @@ async def get_available_benchmarks(
 @router.get(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/runs"
 )
+@permissions(["project_cloud_account_get"])
 async def get_cloud_query_runs(
     project_name: str,
     cloud_platform: str,
@@ -82,6 +84,7 @@ async def get_cloud_query_runs(
     page: int = 1,
     page_size: int = 10,
     user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
     tracker: RequestTracker = Depends(get_request_tracker),
 ):
     try:
@@ -131,6 +134,7 @@ async def get_cloud_query_runs(
 @router.post(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/run_query"
 )
+@permissions(["project_cloud_account_query_run"])
 @schedulable_endpoint()
 @track_request(
     "query_run",
@@ -507,6 +511,7 @@ async def update_discovery_config(
 
 
 @router.post("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/run_discovery")
+@permissions(["project_cloud_account_query_run"])  # checked before a schedule or run record is created
 @schedulable_endpoint()
 @track_request(
     "discovery_run",
@@ -516,7 +521,6 @@ async def update_discovery_config(
         "project_name": inputs.get("project_name"),
     }
 )
-@permissions(["project_cloud_account_get"])
 async def trigger_discovery(
     request: Request,
     project_name: str,
@@ -704,7 +708,7 @@ async def get_scheduled_run(
 @router.delete(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/scheduled_runs/{schedule_id}"
 )
-@permissions(["project_cloud_account_edit"])
+@permissions(["project_cloud_account_query_schedule_delete"])
 async def delete_scheduled_run(
     project_name: str,
     cloud_platform: str,
@@ -755,7 +759,7 @@ async def list_schedule_requests(
 @router.put(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/scheduled_runs/{schedule_id}/state"
 )
-@permissions(["project_schedule_create"])
+@permissions(["project_cloud_account_query_schedule_create"])
 async def update_schedule_state(
     project_name: str,
     cloud_platform: str,
@@ -874,19 +878,19 @@ async def get_cloud_account_dashboard(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_account_id}/history",
     tags=["Discovery Dashboard"]
 )
+@permissions(["project_cloud_account_get"])
 async def get_discovery_history_endpoint(
     project_name: str,
     cloud_account_id: str,
     request: Request,
-    limit: int = 20
+    limit: int = 20,
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     """
     Get discovery history for a cloud account.
     """
     try:
-        session_user = request.cookies.get("username")
-        if not session_user:
-            raise HTTPException(status_code=401, detail="Authentication required")
 
         # Validate limit
         if limit > 50:
@@ -931,6 +935,7 @@ async def get_discovery_history_endpoint(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_account_id}/resources",
     tags=["Discovery Dashboard"]
 )
+@permissions(["project_cloud_account_get"])
 async def get_resources_with_filters(
     project_name: str,
     cloud_account_id: str,
@@ -940,15 +945,14 @@ async def get_resources_with_filters(
     tagged_only: Optional[bool] = None,
     search: Optional[str] = None,
     page: int = 1,
-    page_size: int = 50
+    page_size: int = 50,
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     """
     Get resources with filtering and pagination.
     """
     try:
-        session_user = request.cookies.get("username")
-        if not session_user:
-            raise HTTPException(status_code=401, detail="Authentication required")
 
         # Validate pagination
         if page_size > 200:
@@ -1028,19 +1032,19 @@ async def get_resources_with_filters(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_account_id}/insights",
     tags=["Discovery Dashboard"]
 )
+@permissions(["project_cloud_account_get"])
 async def get_insights_only(
     project_name: str,
     cloud_account_id: str,
     request: Request,
-    history_limit: int = 10
+    history_limit: int = 10,
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     """
     Get only insights and anomalies (lighter weight than full dashboard).
     """
     try:
-        session_user = request.cookies.get("username")
-        if not session_user:
-            raise HTTPException(status_code=401, detail="Authentication required")
 
         # Get project
         success, project = await project_manager.get_project(project_name)
@@ -1093,21 +1097,22 @@ async def get_insights_only(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_account_id}/compare",
     tags=["Discovery Dashboard"]
 )
+@permissions(["project_cloud_account_get"])
 async def compare_discoveries_endpoint(
     project_name: str,
     cloud_account_id: str,
     request: Request,
     request_id_1: str = Body(...),
-    request_id_2: str = Body(...)
+    request_id_2: str = Body(...),
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     """
     Compare two discoveries to see what changed.
     """
+    for rid in (request_id_1, request_id_2):
+        await require_request_in_project(request_tracker, rid, project_name, cloud_account=cloud_account_id)
     try:
-        session_user = request.cookies.get("username")
-        if not session_user:
-            raise HTTPException(status_code=401, detail="Authentication required")
-
         success, status_code, comparison = await discovery_dashboard.compare_discoveries(
             request_id_1=request_id_1,
             request_id_2=request_id_2
@@ -1145,6 +1150,9 @@ async def get_benchmark_results(
     Fetch and parse benchmark results from local filesystem for a given request.
     Returns aggregated data optimized for compliance remediation display.
     """
+    # The run must belong to this project and account (also keeps request_id
+    # to a real run ID before it is used in a file path).
+    await require_request_in_project(request_tracker, request_id, project_name, cloud_account=account_id)
     try:
         artifacts_base = os.environ.get('ARTIFACTS_STORAGE_PATH', '/app/data/artifacts')
         artifacts_prefix = os.environ.get('ARTIFACTS_PREFIX', 'query-results')

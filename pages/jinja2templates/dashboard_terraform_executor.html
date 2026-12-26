@@ -88,7 +88,7 @@
     <h3 class="card-title">Initiate {{ iac_engine_label }} deployment</h3>
   </div>
   <div class="card-body">
-    <form id="terraform-form">
+    <form id="terraform-form" data-permission='["project_workspace_execute"]'>
       <!-- GIT REPO SELECTION REMOVED - Now comes from workspace configuration -->
       <div class="form-group">
         <label>Run type</label>
@@ -257,5 +257,5 @@
 <script src="{{ static_content_url }}/static/plugins/select2/js/select2.full.min.js"></script>
 <!-- Toastr -->
 <script src="{{ static_content_url }}/static/plugins/toastr/toastr.min.js"></script>
-<script src="{{ static_content_url }}/static/custom/js/terraform-executor.js?v=8"></script>
+<script src="{{ static_content_url }}/static/custom/js/terraform-executor.js?v=10"></script>
 {% endblock %}

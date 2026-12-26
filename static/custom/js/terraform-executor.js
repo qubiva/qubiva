@@ -400,9 +400,14 @@ $(function () {
             },
             error: function(xhr) {
                 console.error('Failed to load Terraform runs:', xhr.responseText);
-                $('#terraform-runs-list').html('<div class="p-3 text-center">Failed to load Terraform runs</div>');
                 $('#pagination-container').empty();
-                toastr.error('Failed to load Terraform runs', 'Error');
+                if (xhr.status === 403) {
+                    // No toast: this repeats on every refresh and isn't an error the user can fix.
+                    $('#terraform-runs-list').html('<div class="p-3 text-center text-muted"><i class="fas fa-lock mr-1"></i>You don\'t have permission to view runs in this workspace.</div>');
+                } else {
+                    $('#terraform-runs-list').html('<div class="p-3 text-center">Failed to load Terraform runs</div>');
+                    toastr.error(Qubiva.extractError(xhr, 'Failed to load Terraform runs'), 'Error');
+                }
                 if (callback) callback(false);
             }
         });
@@ -456,7 +461,7 @@ $(function () {
                     </div>
                     <div class="run-time">${new Date(run.requested_on).toLocaleString()}</div>
                     <div class="run-actions">
-                        <button class="btn btn-primary btn-sm view-logs-btn" data-request-id="${run.request_id}">View Logs</button>
+                        <button class="btn btn-primary btn-sm view-logs-btn" data-request-id="${run.request_id}" data-permission='["project_workspace_execute"]'>View Logs</button>
                         ${approvalActions}
                     </div>
                 </div>
@@ -689,12 +694,12 @@ $(function () {
     function approvalButtonsHtml(requestId, runTypeKey) {
         var isDestroy = runTypeKey === 'destroy';
         var approve = isDestroy
-            ? `<button class="btn btn-danger btn-sm approve-run-btn ml-1" data-request-id="${requestId}" data-run-type="destroy" title="Approve the plan and destroy the resources"><i class="fas fa-exclamation-triangle mr-1"></i>Approve &amp; Destroy</button>`
-            : `<button class="btn btn-success btn-sm approve-run-btn ml-1" data-request-id="${requestId}" data-run-type="${runTypeKey || 'apply'}" title="Approve the plan and apply it">Approve</button>`;
+            ? `<button class="btn btn-danger btn-sm approve-run-btn ml-1" data-permission='["project_workspace_execute"]' data-request-id="${requestId}" data-run-type="destroy" title="Approve the plan and destroy the resources"><i class="fas fa-exclamation-triangle mr-1"></i>Approve &amp; Destroy</button>`
+            : `<button class="btn btn-success btn-sm approve-run-btn ml-1" data-permission='["project_workspace_execute"]' data-request-id="${requestId}" data-run-type="${runTypeKey || 'apply'}" title="Approve the plan and apply it">Approve</button>`;
         return `
             ${approve}
-            <button class="btn ${isDestroy ? 'btn-outline-secondary' : 'btn-danger'} btn-sm reject-run-btn ml-1" data-request-id="${requestId}" title="Reject plan">Reject</button>
-            <button class="btn btn-secondary btn-sm view-plan-btn ml-1" data-request-id="${requestId}" title="View plan output">Plan Output</button>
+            <button class="btn ${isDestroy ? 'btn-outline-secondary' : 'btn-danger'} btn-sm reject-run-btn ml-1" data-permission='["project_workspace_execute"]' data-request-id="${requestId}" title="Reject plan">Reject</button>
+            <button class="btn btn-secondary btn-sm view-plan-btn ml-1" data-permission='["project_workspace_execute"]' data-request-id="${requestId}" title="View plan output">Plan Output</button>
         `;
     }
 

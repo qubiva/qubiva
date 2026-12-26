@@ -18,6 +18,7 @@ from app.deps import (
     templates,
     get_scheduler,
 )
+from app.managers.project_crud_manager import NOT_A_MEMBER
 from app.request_manager import RequestTracker
 
 logger = logging.getLogger("uvicorn.error")
@@ -209,6 +210,11 @@ def permissions(required_permissions: List[str]):
                     False,
                     [],
                 )
+                if not success and project_roles == NOT_A_MEMBER:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Insufficient permissions",
+                    )
                 if not success:
                     raise HTTPException(
                         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

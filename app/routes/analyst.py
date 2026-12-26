@@ -21,6 +21,7 @@ from app.deps import (
 )
 from app.models import Models
 from app.auth_helpers import authenticate_http_user
+from app.access import has_project_permission
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -58,11 +59,11 @@ async def get_analyst_accessible_projects(
         accessible = []
         for proj_name in project_details:
             # Check analyst permission (org admins bypass)
-            if not is_org_admin:
-                user_roles = await project_manager.get_user_roles_by_project(username, proj_name)
-                user_perms = rbac.get_permissions_for_roles(user_roles) if user_roles else []
-                if "project_analyst_use" not in user_perms:
-                    continue
+            if not await has_project_permission(
+                project_manager, rbac, username, org_roles,
+                proj_name, ["project_analyst_use"],
+            ):
+                continue
 
             # Get cloud accounts for this project
             accounts_raw = await project_manager.get_cloud_accounts_by_project_name(proj_name)
@@ -214,6 +215,11 @@ async def get_analyst_session_status(
     user: dict = Depends(authenticate_http_user),
 ):
     """Get the status of a conversation's query session pod."""
+    conv = await chat_manager.get_conversation_history(
+        conversation_id=conversation_id, user=user["username"],
+    )
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     status_val = await session_manager.get_session_status(conversation_id)
     error = await session_manager.get_session_error(conversation_id)
     return {"status": status_val, "error": error}

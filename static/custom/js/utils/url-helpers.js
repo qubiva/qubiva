@@ -120,7 +120,9 @@ Qubiva.extractError = function (xhr, fallback) {
         var json = xhr.responseJSON || (typeof xhr === 'object' && xhr.detail !== undefined ? xhr : null);
         if (!json) return msg;
         var detail = json.detail;
-        if (detail === undefined || detail === null) return msg;
+        if (detail === undefined || detail === null) {
+            return typeof json.message === 'string' && json.message ? json.message : msg;
+        }
         if (typeof detail === 'string') return detail;
         if (Array.isArray(detail)) {
             return detail.map(function (e) {

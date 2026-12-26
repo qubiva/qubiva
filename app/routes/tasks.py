@@ -46,8 +46,10 @@ def get_priority_options(user: dict = Depends(authenticate_http_user)):
 
 
 @router.get("/api/v1/projects/{project_name}/sprints")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def get_all_sprints(
-    project_name: str, user: dict = Depends(authenticate_http_user)
+    project_name: str, user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: [])
 ):
     success, result = await tasks_config.get_all_sprints(project_name)
 
@@ -58,6 +60,7 @@ async def get_all_sprints(
 
 
 @router.post("/api/v1/projects/{project_name}/sprints/create")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def create_sprint(
     project_name: str,
     sprint_data: Models.SprintCreateRequest,
@@ -74,8 +77,10 @@ async def create_sprint(
 
 
 @router.get("/api/v1/projects/{project_name}/sprints/nearest")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def get_nearest_sprint(
-    project_name: str, user: dict = Depends(authenticate_http_user)
+    project_name: str, user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: [])
 ):
     success, result = await tasks_config.get_nearest_sprint(project_name)
     if not success:
@@ -84,8 +89,10 @@ async def get_nearest_sprint(
 
 
 @router.get("/api/v1/projects/{project_name}/sprints/{sprint_id}")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def get_sprint(
-    project_name: str, sprint_id: str, user: dict = Depends(authenticate_http_user)
+    project_name: str, sprint_id: str, user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: [])
 ):
     # Fetch sprint details using the get_sprint method in tasks_config
     success, sprint_data = await tasks_config.get_sprint(project_name, sprint_id)
@@ -96,6 +103,7 @@ async def get_sprint(
 
 
 @router.put("/api/v1/projects/{project_name}/sprints/{sprint_id}")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def edit_sprint(
     project_name: str,
     sprint_id: str,
@@ -118,6 +126,7 @@ async def edit_sprint(
 
 
 @router.post("/api/v1/projects/{project_name}/tasks/create")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def create_task(
     project_name: str,
     task_data: Models.TaskCreate,
@@ -152,6 +161,7 @@ async def create_task(
 
 
 @router.put("/api/v1/projects/{project_name}/tasks/edit/{task_id}")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def edit_task(
     project_name: str,
     task_id: str,
@@ -199,8 +209,10 @@ async def edit_task(
 
 
 @router.get("/api/v1/projects/{project_name}/tasks/{task_id}")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def get_task(
-    project_name: str, task_id: str, user: dict = Depends(authenticate_http_user)
+    project_name: str, task_id: str, user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: [])
 ):
     success, result = await tasks_config.get_task(project_name, task_id)
     if not success:
@@ -209,6 +221,7 @@ async def get_task(
 
 
 @router.delete("/api/v1/projects/{project_name}/tasks/{task_id}")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def delete_task(
     project_name: str, task_id: str,
     user: dict = Depends(authenticate_http_user),
@@ -221,11 +234,13 @@ async def delete_task(
 
 
 @router.get("/api/v1/projects/{project_name}/tasks")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def get_all_tasks(
     project_name: str,
     sprint_id: Optional[str] = None,
     status: Optional[str] = None,
     user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     filters = {}
     if sprint_id:
@@ -240,6 +255,7 @@ async def get_all_tasks(
 
 
 @router.post("/api/v1/projects/{project_name}/tasks/{task_id}/comments")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def add_comments(
     project_name: str,
     task_id: str,
@@ -247,6 +263,7 @@ async def add_comments(
     background_tasks: BackgroundTasks,
     session_token: Optional[str] = Cookie(None),
     user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     if not session_token:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -285,8 +302,10 @@ async def add_comments(
 
 
 @router.get("/api/v1/projects/{project_name}/tasks/{task_id}/comments")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def get_task_comments(
-    project_name: str, task_id: str, user: dict = Depends(authenticate_http_user)
+    project_name: str, task_id: str, user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: [])
 ):
     success, result = await tasks_config.get_task_comments(project_name, task_id)
     if not success:
@@ -295,6 +314,7 @@ async def get_task_comments(
 
 
 @router.put("/api/v1/projects/{project_name}/tasks/{task_id}/comments")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def edit_comment(
     project_name: str,
     task_id: str,
@@ -302,6 +322,7 @@ async def edit_comment(
     background_tasks: BackgroundTasks,
     session_token: Optional[str] = Cookie(None),
     user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     """
     Edit a comment in a task's discussion.
@@ -352,8 +373,10 @@ async def edit_comment(
 
 
 @router.get("/api/v1/projects/{project_name}/tags")
+@permissions(["project_get"])  # project members (no task-specific roles exist)
 async def get_project_tags(
-    project_name: str, user: dict = Depends(authenticate_http_user)
+    project_name: str, user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: [])
 ):
     success, result = await tags_manager.get_tags(project_name)
     if not success:

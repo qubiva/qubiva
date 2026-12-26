@@ -36,7 +36,7 @@ $(function() {
 
     function showNotConfiguredStatus() {
         $('#alert-config-status').html(
-            '<span class="text-muted">Not Configured (<a href="#" class="configure-link">configure</a>)</span>'
+            '<span class="text-muted">Not Configured (<a href="#" class="configure-link" data-permission="[&quot;project_cloud_account_update&quot;]">configure</a>)</span>'
         );
     }
 
@@ -45,7 +45,7 @@ $(function() {
 
         $('#alert-config-status').html(
             '<span class="text-success"><i class="fas fa-check-circle"></i> Configured ' +
-            '(<a href="#" class="remove-link">remove</a>, <a href="#" class="validate-link">validate</a>)</span><br>' +
+            '(<a href="#" class="remove-link" data-permission="[&quot;project_cloud_account_update&quot;]">remove</a>, <a href="#" class="validate-link">validate</a>)</span><br>' +
             `<small class="text-muted">${instructions}</small>`
         );
     }
@@ -64,7 +64,7 @@ $(function() {
         $('#alert-config-status').html(
             '<span class="text-danger"><i class="fas fa-exclamation-circle"></i> Failed</span> ' +
             `<small class="text-muted">${cleanError}</small> ` +
-            '<a href="#" class="configure-link" style="margin-left: 5px;"><i class="fas fa-redo"></i> Retry</a>'
+            '<a href="#" class="configure-link" data-permission="[&quot;project_cloud_account_update&quot;]" style="margin-left: 5px;"><i class="fas fa-redo"></i> Retry</a>'
         );
     }
 

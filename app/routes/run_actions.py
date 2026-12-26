@@ -10,6 +10,7 @@ Provides endpoints to:
 import logging
 import traceback
 from datetime import datetime, timezone
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -21,8 +22,11 @@ from app.deps import (
     iac_pool_manager,
     queue_manager,
     get_request_tracker,
+    rbac,
 )
+from app.access import has_project_permission
 from app.auth_helpers import authenticate_http_user
+from app.decorators import permissions
 from app.auth.cloud_auth import MultiCloudAuthentication
 from app.request_manager import RequestTracker
 from app.iac_executor import IaCJobTrigger
@@ -32,24 +36,24 @@ logger = logging.getLogger("uvicorn.error")
 router = APIRouter()
 
 
-def _require_workspace_execute(user: dict, project_name: str):
-    """Raise 403 if user lacks org_admin or project-level workspace execute permission."""
-    org_roles = user.get("org_roles", [])
-    if "org_admin" in org_roles:
-        return
-    project_roles = user.get("project_roles", {}).get(project_name, [])
-    if "project_admin" in project_roles or "project_workspace_execute" in project_roles:
-        return
-    raise HTTPException(status_code=403, detail="Insufficient permissions to approve or reject plans")
+async def _require_workspace_execute(user: dict, project_name: str):
+    """Raise 403 unless the user has project_workspace_execute on the project."""
+    if not await has_project_permission(
+        project_manager, rbac, user.get("username"), user.get("org_roles") or [],
+        project_name, ["project_workspace_execute"],
+    ):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to approve, reject or cancel runs")
 
 
 @router.get("/api/v1/projects/{project_name}/workspaces/{workspace_name}/runs/{request_id}/plan")
+@permissions(["project_workspace_execute"])
 async def get_plan_output(
     project_name: str,
     workspace_name: str,
     request_id: str,
     user: dict = Depends(authenticate_http_user),
     tracker: RequestTracker = Depends(get_request_tracker),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     """Return the captured terraform plan output for a run awaiting approval."""
     success, details = await tracker.get_request_details(request_id)
@@ -77,7 +81,7 @@ async def approve_plan(
     tracker: RequestTracker = Depends(get_request_tracker),
 ):
     """Approve a plan and trigger the apply phase using the saved plan binary."""
-    _require_workspace_execute(user, project_name)
+    await _require_workspace_execute(user, project_name)
 
     # Verify the run is in "planned" state
     success, details = await tracker.get_request_details(request_id)
@@ -181,7 +185,7 @@ async def reject_plan(
     tracker: RequestTracker = Depends(get_request_tracker),
 ):
     """Reject a plan, cancel the run, and release the workspace lock."""
-    _require_workspace_execute(user, project_name)
+    await _require_workspace_execute(user, project_name)
 
     success, details = await tracker.get_request_details(request_id)
     if not success:
@@ -235,11 +239,13 @@ async def cancel_queued_run(
     user: dict = Depends(authenticate_http_user),
 ):
     """Cancel a queued run before it starts."""
-    _require_workspace_execute(user, project_name)
+    await _require_workspace_execute(user, project_name)
 
     doc = await tracker.db_manager.find_document("requests", {"request_id": request_id})
     if not doc:
         raise HTTPException(status_code=404, detail="Request not found")
+    if doc.get("project_name") != project_name or doc.get("workspace_name") != workspace_name:
+        raise HTTPException(status_code=404, detail="Run not found in this workspace")
 
     if doc.get("state") != "queued":
         raise HTTPException(status_code=400, detail=f"Run is not queued (state: {doc.get('state')})")

@@ -84,9 +84,9 @@
       <h6>Plan Output</h6>
       <pre id="plan-output-text" class="bg-dark text-light p-2 rounded" style="max-height:300px;overflow-y:auto;font-size:12px;white-space:pre-wrap;"></pre>
     </div>
-    <button class="btn btn-success mr-2" id="logs-approve-btn"><i class="fas fa-check mr-1"></i>Approve &amp; Apply</button>
-    <button class="btn btn-danger mr-2" id="logs-reject-btn"><i class="fas fa-times mr-1"></i>Reject Plan</button>
-    <button class="btn btn-secondary btn-sm" id="logs-plan-output-toggle"><i class="fas fa-file-alt mr-1"></i>View Plan</button>
+    <button class="btn btn-success mr-2" id="logs-approve-btn" data-permission='["project_workspace_execute"]'><i class="fas fa-check mr-1"></i>Approve &amp; Apply</button>
+    <button class="btn btn-danger mr-2" id="logs-reject-btn" data-permission='["project_workspace_execute"]'><i class="fas fa-times mr-1"></i>Reject Plan</button>
+    <button class="btn btn-secondary btn-sm" id="logs-plan-output-toggle" data-permission='["project_workspace_execute"]'><i class="fas fa-file-alt mr-1"></i>View Plan</button>
   </div>
 </div>
 
@@ -130,13 +130,13 @@
 
     </div>
     <div class="col-md-6 text-right">
-      <button id="cancel-queued" class="btn btn-secondary mr-2 d-none">
+      <button id="cancel-queued" data-permission='["project_workspace_execute"]' class="btn btn-secondary mr-2 d-none">
         <i class="fas fa-times-circle mr-1"></i>Cancel
       </button>
-      <button id="stop-execution" class="btn btn-danger mr-2 d-none">
+      <button id="stop-execution" data-permission='["project_workspace_execute"]' class="btn btn-danger mr-2 d-none">
         <i class="fas fa-stop-circle mr-1"></i>Stop Execution
       </button>
-      <button id="download-logs" class="btn btn-primary">Download Logs</button>
+      <button id="download-logs" data-permission='["project_workspace_execute"]' class="btn btn-primary">Download Logs</button>
     </div>
   </div>
   <!-- Terminal Output -->
@@ -247,7 +247,7 @@
       console.error("AnsiUp failed to load.");
   }
 </script>
-<script src="{{ static_content_url }}/static/custom/js/logs_viewer.js?v=5"></script> 
+<script src="{{ static_content_url }}/static/custom/js/logs_viewer.js?v=6"></script> 
 <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.7.0/lib/xterm-addon-fit.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xterm-addon-search@0.13.0/lib/xterm-addon-search.min.js"></script>
