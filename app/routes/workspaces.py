@@ -290,6 +290,7 @@ async def execute_terraform(
 
 
 @router.get("/api/v1/projects/{project_name}/workspaces/{workspace_name}/runs")
+@permissions(["project_workspace_get"])
 async def get_terraform_runs(
     project_name: str,
     workspace_name: str,
@@ -297,6 +298,7 @@ async def get_terraform_runs(
     page_size: int = 10,
     user: dict = Depends(authenticate_http_user),
     tracker: RequestTracker = Depends(get_request_tracker),
+    user_permissions: List[str] = Depends(lambda: []),
 ):
     try:
         custom_filter = {"workspace_name": workspace_name}

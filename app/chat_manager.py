@@ -20,6 +20,7 @@ from app.llm.base_provider import (
 from app.llm.provider_factory import create_provider
 from app.cloud_schema import CloudSchemaRegistry
 from app.query_session import QuerySessionManager
+from app.access import has_project_permission
 
 logger = logging.getLogger('uvicorn.error')
 
@@ -664,23 +665,55 @@ class ChatManager:
         Org admins bypass project-level checks. Regular users must have
         the 'project_analyst_use' permission on the project.
         """
-        if org_roles and "org_admin" in org_roles:
-            return True
+        return await has_project_permission(
+            self.project_manager, self.rbac, username, org_roles,
+            project_name, ["project_analyst_use"],
+        )
 
-        if not self.rbac:
-            return True  # No RBAC configured, allow
+    # Permission each metadata tool needs, matching the REST endpoint that
+    # serves the same data.
+    TOOL_PROJECT_PERMISSIONS = {
+        "list_project_workspaces": ["project_get"],        # GET .../workspaces
+        "get_project_members": ["project_get"],            # GET .../members
+        "get_request_history": ["project_workspace_execute"],  # GET .../requests/{id}
+        "get_request_details": ["project_workspace_execute"],  # GET .../requests/{id}
+        "get_request_logs": ["project_workspace_execute"],     # GET .../logs/download
+        "get_audit_log": ["project_get"],
+    }
 
-        try:
-            user_roles = await self.project_manager.get_user_roles_by_project(username, project_name)
-            if not user_roles:
-                return False
-            has_access, _ = self.rbac.check_permissions(
-                ["project_analyst_use"], user_roles, org_roles or []
-            )
-            return has_access
-        except Exception as e:
-            logger.warning("RBAC check failed for %s on %s: %s", username, project_name, e)
-            return False
+    async def _resolve_tool_project(
+        self, conv: dict, args: dict, tool_name: str, org_roles: Optional[List[str]]
+    ):
+        """Pick the project a metadata tool may read, or explain why not.
+
+        The project name comes from the model, so it is never trusted:
+        project and account chats are limited to their own project, and org
+        chats to projects where the user has analyst access. The user must
+        also hold the permission the matching REST endpoint requires.
+
+        Returns (project_name, None) or (None, error_dict).
+        """
+        own_project = conv.get("project_name")
+        requested = args.get("project_name") or own_project
+        if not requested:
+            return None, {"error": "project_name is required. Call list_available_accounts first — it returns a 'projects' list with all accessible project names."}
+
+        user = conv.get("user", "")
+        if conv.get("scope") != "org":
+            if requested != own_project:
+                return None, {"error": f"This conversation is limited to project '{own_project}'."}
+        else:
+            if requested not in await self._get_user_accessible_projects(user):
+                return None, {"error": f"Project '{requested}' not found or not accessible."}
+            if not await self._check_project_access(user, requested, org_roles):
+                return None, {"error": f"You do not have analyst permission on project '{requested}'."}
+
+        required = self.TOOL_PROJECT_PERMISSIONS.get(tool_name, ["project_get"])
+        if not await has_project_permission(
+            self.project_manager, self.rbac, user, org_roles, requested, required
+        ):
+            return None, {"error": f"You do not have permission to view this in project '{requested}'."}
+        return requested, None
 
     async def _get_user_accessible_projects(self, username: str) -> List[str]:
         """Get list of project names the user has access to.
@@ -1078,7 +1111,7 @@ class ChatManager:
                     })
 
                     result = await self._execute_tool(
-                        conversation_id, conv, tc
+                        conversation_id, conv, tc, org_roles
                     )
 
                     yield ChatEvent(type="tool_result", data={
@@ -1157,6 +1190,7 @@ class ChatManager:
         conversation_id: str,
         conv: dict,
         tool_call: LLMToolCall,
+        org_roles: Optional[List[str]] = None,
     ) -> dict:
         """Execute a single tool call and return the result."""
         args = tool_call.arguments
@@ -1165,6 +1199,16 @@ class ChatManager:
                 args = json.loads(args)
             except json.JSONDecodeError:
                 return {"error": f"Invalid tool arguments: {args}"}
+        if not isinstance(args, dict):
+            args = {}
+
+        if tool_call.name in self.TOOL_PROJECT_PERMISSIONS:
+            project, denied = await self._resolve_tool_project(
+                conv, args, tool_call.name, org_roles
+            )
+            if denied:
+                return denied
+            args = {**args, "project_name": project}
 
         # Determine platform for schema searches — use connected accounts or conv hint
         connected = self.session_manager.get_connected_accounts(conversation_id)
@@ -1323,16 +1367,17 @@ class ChatManager:
             project = args.get("project_name") or conv.get("project_name")
             if not project:
                 return {"error": "project_name is required. Use get_request_history with a project_name first to find request IDs."}
-            # Verify the request belongs to the resolved project
-            if self.request_tracker:
-                try:
-                    success, result = await self.request_tracker.get_request_details(request_id)
-                    if not success:
-                        return {"error": str(result)}
-                    if result.get("project_name") != project:
-                        return {"error": "Request not found in the specified project"}
-                except Exception:
-                    pass
+            # Verify the request belongs to the resolved project (deny if unsure)
+            if not self.request_tracker:
+                return {"error": "Request logs are not available"}
+            try:
+                success, result = await self.request_tracker.get_request_details(request_id)
+            except Exception as e:
+                return {"error": f"Failed to look up request: {e}"}
+            if not success:
+                return {"error": str(result)}
+            if result.get("project_name") != project:
+                return {"error": "Request not found in the specified project"}
             # Fetch logs
             if not self.log_streamer:
                 return {"error": "Log retrieval is not available"}

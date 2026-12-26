@@ -17,6 +17,7 @@ from app.deps import (
     get_request_tracker,
     get_log_streamer,
 )
+from app.access import require_request_in_project
 from app.auth_helpers import authenticate_http_user, authenticate_websocket_user
 from app.decorators import permissions
 from app.request_manager import RequestTracker
@@ -37,6 +38,7 @@ router = APIRouter()
 @permissions(["project_workspace_execute"])
 async def request_updates(
     websocket: WebSocket,
+    project_name: str,
     request_type: str,
     user: dict = Depends(authenticate_websocket_user),
     user_permissions: List[str] = Depends(lambda: []),
@@ -44,12 +46,23 @@ async def request_updates(
 ):
     await websocket.accept()
     await tracker.register_websocket(websocket, request_type)
+    in_project = {}  # request_id -> belongs to this project (cached per socket)
 
     try:
         while True:
             data = await websocket.receive_json()
             if data.get("type") == "update_tracked":
-                request_ids = data.get("request_ids", [])
+                # The page sends the run IDs to watch; only watch this project's runs.
+                request_ids = []
+                for rid in (data.get("request_ids") or [])[:200]:
+                    if not isinstance(rid, str):
+                        continue
+                    if rid not in in_project:
+                        ok, details = await tracker.get_request_details(rid)
+                        in_project[rid] = bool(ok and isinstance(details, dict)
+                                               and details.get("project_name") == project_name)
+                    if in_project[rid]:
+                        request_ids.append(rid)
                 await tracker.update_tracked_requests(
                     websocket, request_type, request_ids
                 )
@@ -66,11 +79,18 @@ async def request_updates(
 @permissions(["project_workspace_execute"])
 async def websocket_endpoint(
     websocket: WebSocket,
+    project_name: str,
     request_id: str,
     user: dict = Depends(authenticate_websocket_user),
     user_permissions: List[str] = Depends(lambda: []),
     streamer: CloudWatchLogStreamer = Depends(get_log_streamer),
+    tracker: RequestTracker = Depends(get_request_tracker),
 ):
+    try:
+        await require_request_in_project(tracker, request_id, project_name)
+    except HTTPException:
+        await websocket.close(code=1008)  # policy violation: not this project's run
+        return
     await websocket.accept()
     await streamer.stream_logs(websocket, request_id)
 
@@ -78,17 +98,13 @@ async def websocket_endpoint(
 @router.get("/api/v1/projects/{project_name}/requests/{request_id}")
 @permissions(["project_workspace_execute"])
 async def get_request_details(
+    project_name: str,
     request_id: str,
     tracker: RequestTracker = Depends(get_request_tracker),
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
 ):
-    success, result = await tracker.get_request_details(request_id)
-
-    if not success:
-        raise HTTPException(status_code=500, detail=str(result))
-
-    return result
+    return await require_request_in_project(tracker, request_id, project_name)
 
 
 @router.post("/api/v1/projects/{project_name}/requests/{request_id}/stop")
@@ -114,9 +130,7 @@ async def stop_request_execution(
     from kubernetes import client as k8s_client, config as k8s_config
     from app.deps import log_persistence
 
-    success, request_details = await tracker.get_request_details(request_id)
-    if not success:
-        raise HTTPException(status_code=404, detail="Request not found")
+    request_details = await require_request_in_project(tracker, request_id, project_name)
 
     current_state = request_details.get("state", "")
     if current_state in RequestTracker.TERMINAL_STATES:
@@ -307,7 +321,9 @@ async def check_artifacts(
     request_id: str,
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
+    tracker: RequestTracker = Depends(get_request_tracker),
 ):
+    await require_request_in_project(tracker, request_id, project_name)
     return {"available": artifacts_handler.has_artifacts(request_id)}
 
 
@@ -318,7 +334,9 @@ async def download_artifacts(
     request_id: str,
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
+    tracker: RequestTracker = Depends(get_request_tracker),
 ):
+    await require_request_in_project(tracker, request_id, project_name)
     try:
         file_path = artifacts_handler.get_download_url(request_id)
         filename = os.path.basename(file_path)
@@ -342,7 +360,9 @@ async def download_logs(
     request_id: str,
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
+    tracker: RequestTracker = Depends(get_request_tracker),
 ):
+    await require_request_in_project(tracker, request_id, project_name)
     try:
         log_text = await logstreamer.get_full_logs(request_id)
         if not log_text:

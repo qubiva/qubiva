@@ -3,6 +3,9 @@ from app.managers.base import ManagerBase
 
 logger = logging.getLogger('uvicorn.error')
 
+# Returned by get_user_roles_by_project when the user is not in the project.
+NOT_A_MEMBER = "User is not a member of the project"
+
 
 class ProjectCrudManager(ManagerBase):
     def __init__(self, db_manager, kms_manager, rbac, scheduler, user_manager):
@@ -471,7 +474,7 @@ class ProjectCrudManager(ManagerBase):
                 return True, ['*']
 
             # If the user is neither a project member nor an org user
-            return False, "User is not a member of the project"
+            return False, NOT_A_MEMBER
         except Exception as e:
             logger.error(f"Failed to get user roles for project '{project_name}': {str(e)}")
             return False, f"Failed to get user roles by project: {str(e)}"

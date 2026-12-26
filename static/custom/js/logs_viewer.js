@@ -396,8 +396,8 @@ $(document).ready(function () {
                     success: function (data) {
                         $('#plan-output-text').text(data.plan_output || '(No plan output available)');
                     },
-                    error: function () {
-                        $('#plan-output-text').text('(Failed to load plan output)');
+                    error: function (xhr) {
+                        $('#plan-output-text').text('(' + Qubiva.extractError(xhr, 'Failed to load plan output') + ')');
                     }
                 });
             }

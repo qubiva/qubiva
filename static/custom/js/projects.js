@@ -1,3 +1,11 @@
+// Per-project permission check for list rows: this page only knows org
+// permissions, so each project carries its own (my_permissions from the API).
+function projectDeny(projectDetails, permission) {
+    var perms = (projectDetails && projectDetails.my_permissions) || [];
+    var allowed = window.Qubiva && Qubiva.can ? Qubiva.can([permission], perms) : true;
+    return allowed ? '' : 'data-permission-denied';
+}
+
 $(document).ready(function() {
     let projectsData = {};  // Store fetched projects data for filtering
     let currentView = 'grid';  // Default to grid view
@@ -60,10 +68,10 @@ $(document).ready(function() {
                                 </div>
                             </div>
                             <div class="project-footer">
-                                <a data-permission='["project_get"]' href="/dashboard/projects/${encodedProjectName}" class="btn btn-link text-primary p-0 project-action" title="View Project">
+                                <a ${projectDeny(projectDetails, 'project_get')} href="/dashboard/projects/${encodedProjectName}" class="btn btn-link text-primary p-0 project-action" title="View Project">
                                     <i class="fas fa-eye"></i>
                                 </a>
-                                <a data-permission='["project_edit"]' href="/dashboard/projects/${encodedProjectName}/edit" class="btn btn-link text-primary p-0 project-action" title="Edit Project">
+                                <a ${projectDeny(projectDetails, 'project_edit')} href="/dashboard/projects/${encodedProjectName}/edit" class="btn btn-link text-primary p-0 project-action" title="Edit Project">
                                     <i class="fas fa-edit"></i>
                                 </a>
                                 <a href="#" data-permission='["org_project_delete"]' class="btn btn-link text-danger p-0 delete-project project-action" data-project="${projectName}" title="Delete Project">
@@ -91,10 +99,10 @@ $(document).ready(function() {
                             </div>
                         </div>
                         <div class="project-actions-container">
-                            <a data-permission='["project_get"]' href="/dashboard/projects/${encodedProjectName}" class="btn btn-link text-primary p-0 project-action" title="View Project">
+                            <a ${projectDeny(projectDetails, 'project_get')} href="/dashboard/projects/${encodedProjectName}" class="btn btn-link text-primary p-0 project-action" title="View Project">
                                 <i class="fas fa-eye"></i>
                             </a>
-                            <a data-permission='["project_edit"]' href="/dashboard/projects/${encodedProjectName}/edit" class="btn btn-link text-primary p-0 project-action" title="Edit Project">
+                            <a ${projectDeny(projectDetails, 'project_edit')} href="/dashboard/projects/${encodedProjectName}/edit" class="btn btn-link text-primary p-0 project-action" title="Edit Project">
                                 <i class="fas fa-edit"></i>
                             </a>
                             <a href="#" data-permission='["org_project_delete"]' class="btn btn-link text-danger p-0 delete-project project-action" data-project="${projectName}" title="Delete Project">
