@@ -325,6 +325,7 @@ async def get_terraform_runs(
                 "github_repo": run.get("github_repo", "N/A"),
                 "phases": run.get("phases", ["N/A"]),
                 "trigger_source": run.get("trigger_source", "manual"),
+                "started_via": run.get("started_via"),  # e.g. "Cloud Analyst" / "MCP" for AI-started runs
                 "is_speculative": run.get("is_speculative", False),
                 "pr_number": run.get("pr_number"),
                 "head_sha": run.get("head_sha", ""),

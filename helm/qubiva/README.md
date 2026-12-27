@@ -30,6 +30,7 @@ kubectl get secret qubiva-initial-admin-secret -n qubiva \
 | `replicaCount` | `1` | Number of app replicas |
 | `ingress.enabled` | `false` | Enable Ingress |
 | `ingress.host` | `qubiva.local` | Ingress hostname |
+| `publicUrl` | `""` | Address people use to open Qubiva (email links, SSO, alert webhooks, MCP). Defaults to the ingress host |
 | `iacEngine` | `tofu` | IaC engine (`tofu` or `terraform`) |
 | `mongodb.enabled` | `true` | Deploy bundled MongoDB (dev only) |
 | `artifacts.storageSize` | `10Gi` | Run artifact storage |

@@ -152,10 +152,13 @@ class QuerySessionManager:
             logger.info("Session pod pool skipped (no Kubernetes client)")
             return
 
-        # Skip pool if LLM provider is not configured (no API key = analyst unusable)
-        from app.deps import is_analyst_ready
-        if not is_analyst_ready():
-            logger.info("Session pod pool skipped (Cloud Analyst not configured)")
+        # Pool pods left by a previous app instance are unusable (their database
+        # password lived only in that instance's memory): always remove them.
+        await self._cleanup_orphaned_pool_pods()
+
+        from app.deps import query_pool_wanted
+        if not query_pool_wanted():
+            logger.info("Session pod pool skipped (no Cloud Analyst configured and no recent MCP use)")
             return
 
         pool_size = self._get_pool_size()
@@ -164,9 +167,6 @@ class QuerySessionManager:
             return
 
         logger.info("Initializing session pod pool (target size: %d)", pool_size)
-
-        # Clean up any orphaned pool pods from previous runs
-        await self._cleanup_orphaned_pool_pods()
 
         # Fill pool to target size
         await self._replenish_pool()
@@ -197,8 +197,8 @@ class QuerySessionManager:
             return
 
         # Skip if LLM provider is not configured
-        from app.deps import is_analyst_ready
-        if not is_analyst_ready():
+        from app.deps import query_pool_wanted
+        if not query_pool_wanted():
             return
 
         pool_size = self._get_pool_size()
@@ -345,8 +345,8 @@ class QuerySessionManager:
             return
 
         # Re-read config
-        from app.deps import is_analyst_ready
-        ready = is_analyst_ready()
+        from app.deps import query_pool_wanted
+        ready = query_pool_wanted()
         new_size = self._get_pool_size() if ready else 0
         idle = len(self._pool)
 
@@ -400,6 +400,18 @@ class QuerySessionManager:
         if pool_size <= 0:
             return
 
+        # Nothing will use warm pods any more (no Analyst, MCP idle): free them.
+        from app.deps import query_pool_wanted
+        if not query_pool_wanted():
+            for pod_name in list(self._pool.keys()):
+                self._pool.pop(pod_name, None)
+                try:
+                    self.core_v1.delete_namespaced_pod(name=pod_name, namespace=self.namespace, grace_period_seconds=0)
+                except Exception:
+                    pass
+                logger.info("Drained idle query pool pod: %s", pod_name)
+            return
+
         # Remove pool pods that are stuck starting beyond the start-up limit
         stale_threshold = time.time() - self._startup_timeout()
         for pod_name, session in list(self._pool.items()):
@@ -418,8 +430,8 @@ class QuerySessionManager:
 
     def get_pool_summary(self) -> dict:
         """Return analyst pool status in the same format as RunnerPoolManager."""
-        from app.deps import is_analyst_ready
-        ready = is_analyst_ready()
+        from app.deps import query_pool_wanted
+        ready = query_pool_wanted()
         pool_size = self._get_pool_size() if ready else 0
 
         if pool_size <= 0:

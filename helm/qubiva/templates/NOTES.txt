@@ -3,9 +3,10 @@ Qubiva {{ .Chart.AppVersion }} deployed successfully.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ACCESS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-{{- if .Values.ingress.enabled }}
-  URL: https://{{ .Values.ingress.host }}
-{{- else }}
+{{- if include "qubiva.publicUrl" . }}
+  URL: {{ include "qubiva.publicUrl" . }}
+{{- end }}
+{{- if not .Values.ingress.enabled }}
   Ingress is disabled. Use port-forward to access locally:
 
     kubectl port-forward svc/{{ include "qubiva.fullname" . }} 8080:80 -n {{ .Release.Namespace }}
@@ -33,6 +34,11 @@ Qubiva {{ .Chart.AppVersion }} deployed successfully.
          --set ingress.enabled=true \
          --set ingress.host=qubiva.yourcompany.com \
          --reuse-values
+
+{{- end }}
+{{- if not (include "qubiva.publicUrl" .) }}
+  ⚠  No public URL set. Email links, SSO and cloud alert webhooks need it:
+       --set publicUrl=https://qubiva.yourcompany.com
 
 {{- end }}
 {{- if eq .Values.env.MASTER_ADMIN_USER "admin@qubiva.local" }}

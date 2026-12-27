@@ -54,6 +54,7 @@ from app.routes import (
     ai_governance,
     project_tokens,
     run_actions,
+    mcp,
 )
 
 log_level = getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO)
@@ -192,6 +193,8 @@ async def lifespan(app: FastAPI):
             await config_manager.sync_config()
         except Exception as e:
             logger.error(f"Config sync failed: {e}")
+        from app.deps import load_mcp_setting
+        await load_mcp_setting()  # org admin's MCP switch
 
     await sync_config()
 
@@ -476,6 +479,7 @@ app.include_router(dashboard.router)
 app.include_router(ai_governance.router)
 app.include_router(project_tokens.router)
 app.include_router(run_actions.router)
+app.include_router(mcp.router)
 
 
 if __name__ == "__main__":

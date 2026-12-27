@@ -30,6 +30,24 @@ def has_internal_api_key(headers) -> bool:
     return bool(expected) and bool(supplied) and hmac.compare_digest(supplied, expected)
 
 
+READ_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def _signed_in(request: Request, user: dict, claims: dict) -> dict:
+    """The user dict routes receive. Read-only API tokens are refused on any
+    request that can change something (MCP checks per tool instead)."""
+    read_only = bool(claims.get("read_only"))
+    if read_only and request.method not in READ_METHODS and request.url.path.rstrip("/") != "/mcp":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This API token is read-only.")
+    return {
+        "username": user.get("username"),
+        "projects": user.get("projects", []),
+        "org_roles": user.get("org_roles", []),
+        "token_type": claims.get("token_type"),
+        "read_only": read_only,
+    }
+
+
 async def authenticate_http_user(
     request: Request, session_token: str = Cookie(None, include_in_schema=False)
 ):
@@ -42,28 +60,20 @@ async def authenticate_http_user(
     authorization = request.headers.get("Authorization")
     if authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ")[1]
-        user = await authenticator.get_current_user(token)
+        user, claims = await authenticator.authenticate_token(token)
         if not user:
             # For Bearer token auth, always return 401 Unauthorized
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or expired token",
             )
-        return {
-            "username": user.get("username"),
-            "projects": user.get("projects", []),
-            "org_roles": user.get("org_roles", []),
-        }
+        return _signed_in(request, user, claims)
 
     # Handle cookie-based auth for web requests
     if session_token:
-        user = await authenticator.get_current_user(session_token)
+        user, claims = await authenticator.authenticate_token(session_token)
         if user:
-            return {
-                "username": user.get("username"),
-                "projects": user.get("projects", []),
-                "org_roles": user.get("org_roles", []),
-            }
+            return _signed_in(request, user, claims)
 
     # If we reach here, authentication failed
     # For AJAX requests

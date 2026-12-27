@@ -164,6 +164,10 @@
       "max_per_user": 50
     }
   },
+  "mcp": {
+    "enabled": true,
+    "max_session_wait_seconds": 20
+  },
   "compliance_mods": {
     "aws": {
       "compliance": {

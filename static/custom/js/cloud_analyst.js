@@ -666,7 +666,15 @@ class CloudAnalyst {
             get_project_members: 'fa-users',
             get_audit_log: 'fa-clipboard-list',
             list_benchmarks: 'fa-shield-alt',
-            run_benchmark: 'fa-shield-alt',
+            get_inventory_summary: 'fa-boxes',
+            find_resources: 'fa-search-location',
+            get_costs: 'fa-dollar-sign',
+            get_compliance_results: 'fa-shield-alt',
+            list_open_alerts: 'fa-bell',
+            get_run_status: 'fa-tasks',
+            get_plan: 'fa-file-code',
+            start_benchmark: 'fa-play-circle',
+            start_plan: 'fa-play-circle',
         };
         const icon = iconMap[toolName] || 'fa-cog';
 
@@ -682,6 +690,12 @@ class CloudAnalyst {
                 argsSummary = `${(args.platform || '').toUpperCase()} / ${args.account_id}`;
             } else if (args.benchmark) {
                 argsSummary = `Benchmark: ${args.benchmark}`;
+            } else if (args.benchmark_id) {
+                argsSummary = `Benchmark: ${this._escapeHtml(args.benchmark_id)}${args.category ? ' (' + this._escapeHtml(args.category) + ')' : ''}`;
+            } else if (args.workspace_name) {
+                argsSummary = `Workspace: ${this._escapeHtml(args.workspace_name)}`;
+            } else if (args.run_id) {
+                argsSummary = `Run: ${this._escapeHtml(args.run_id)}`;
             } else if (args.request_id) {
                 argsSummary = `Request: ${args.request_id}`;
             } else if (args.project_name) {
@@ -715,6 +729,100 @@ class CloudAnalyst {
         this.$messages.append($card);
     }
 
+    _shortDate(value) {
+        if (!value) return 'unknown';
+        const d = new Date(value);
+        return isNaN(d) ? String(value) : d.toLocaleString();
+    }
+
+    /**
+     * Live card for a run the assistant started (benchmark or plan): status
+     * badge, elapsed time and a link, polled until the run finishes. Also shown
+     * when an old conversation is reopened, with the run's current status.
+     */
+    _attachRunCard($toolCard, run) {
+        if ($toolCard.next('.run-card').length) return;
+        const what = run.benchmark ? `Benchmark: ${run.benchmark}`
+            : run.workspace_name ? `Plan only: ${run.workspace_name}` : 'Run';
+        const $run = $(`
+            <div class="run-card" data-run-id="${this._escapeHtml(run.run_id)}">
+                <div class="run-card-top">
+                    <i class="fas fa-play-circle"></i>
+                    <span class="run-card-title">${this._escapeHtml(what)}</span>
+                    <span class="run-badge run-badge-queued">Queued</span>
+                </div>
+                <div class="run-card-detail">
+                    <span class="run-card-elapsed">Started just now</span>
+                    <span class="run-card-typical">· usually ${this._escapeHtml(run.typical_duration || 'a few minutes')}</span>
+                    · <a href="${this._escapeHtml(run.url)}" target="_blank" rel="noopener">View run <i class="fas fa-external-link-alt"></i></a>
+                </div>
+                <div class="run-card-result"></div>
+            </div>`);
+        $toolCard.after($run);
+
+        const started = Date.now();
+        const url = `/api/v1/analyst/conversations/${encodeURIComponent(this.currentConversationId)}/runs/${encodeURIComponent(run.run_id)}`
+            + (run.project_name ? `?project_name=${encodeURIComponent(run.project_name)}` : '');
+        const conversationAtStart = this.currentConversationId;
+        const poll = async () => {
+            if (!document.body.contains($run[0]) || this.currentConversationId !== conversationAtStart) return;
+            let status;
+            try {
+                status = await this.apiCall('GET', url);
+            } catch (e) {
+                $run.find('.run-card-elapsed').text('Status unavailable — use View run');
+                setTimeout(poll, 15000);
+                return;
+            }
+            if (!status) return;  // signed out (apiCall redirects to login)
+            this._renderRunStatus($run, status, started);
+            if (!status.done) setTimeout(poll, 5000);
+        };
+        poll();
+    }
+
+    _renderRunStatus($run, status, started) {
+        const state = status.state || 'unknown';
+        let badge = 'running', label = 'Running';
+        if (state === 'queued' || state === 'pending') { badge = 'queued'; label = 'Queued'; }
+        if (status.awaiting_approval) { badge = 'waiting'; label = 'Awaiting approval'; }
+        if (status.done) {
+            const ok = ['completed', 'benchmark succeeded', 'benchmark failed'].includes(state);
+            badge = ok ? 'done' : 'failed';
+            label = ok ? (state === 'benchmark failed' ? 'Finished · violations found' : 'Finished') : 'Failed';
+        }
+        $run.find('.run-badge').attr('class', `run-badge run-badge-${badge}`).text(label);
+
+        const fmt = (ms) => {
+            const secs = Math.max(0, Math.round(ms / 1000));
+            return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+        };
+        const t0 = status.requested_on ? new Date(status.requested_on).getTime() : started;
+        const from = isNaN(t0) ? started : t0;
+        const end = status.completed_on ? new Date(status.completed_on).getTime() : NaN;
+        let when;
+        if (!status.done) when = `Running for ${fmt(Date.now() - from)}`;
+        else if (!isNaN(end)) when = `Took ${fmt(end - from)}`;
+        else when = 'Finished';  // older runs don't record when they finished
+        $run.find('.run-card-elapsed').text(when);
+        $run.find('.run-card-typical').toggle(!status.done);
+
+        let result = '';
+        if (status.error) {
+            result = `<span class="text-danger">${this._escapeHtml(status.error)}</span>`;
+        } else if (status.benchmark && status.benchmark.summary) {
+            const s = status.benchmark.summary;
+            result = `${this._escapeHtml(status.benchmark.title || '')}: ${s.ok || 0} passed · ${s.alarm || 0} failed`
+                + (s.error ? ` · ${s.error} errored` : '') + (s.compliance_score !== undefined ? ` · score ${s.compliance_score}%` : '');
+        } else if (status.plan_summary && Object.keys(status.plan_summary).length) {
+            const p = status.plan_summary;
+            result = `Plan: ${p.add || 0} to add · ${p.change || 0} to change · ${p.destroy || 0} to destroy`;
+        } else if (status.done) {
+            result = 'Done. Ask me to summarise the results.';
+        }
+        $run.find('.run-card-result').html(result);
+    }
+
     _updateToolCallResult(toolCallId, toolName, result) {
         const $card = this.$messages.find(`[data-tool-id="${toolCallId}"]`);
         if (!$card.length) return;
@@ -738,7 +846,28 @@ class CloudAnalyst {
                 .html('<i class="fas fa-check"></i> Done');
 
             let summary = '';
-            if (resultData && resultData.status === 'connected') {
+            if (resultData && resultData.run_id && resultData.url && toolName && toolName.startsWith('start_')) {
+                // A run was started: show a live status card, never a silent background job.
+                summary = 'Run started';
+                this._attachRunCard($card, resultData);
+            } else if (resultData && resultData.total_resources !== undefined) {
+                summary = `${resultData.total_resources} resources (discovered ${this._shortDate(resultData.discovered_at)})`;
+            } else if (resultData && resultData.total_matches !== undefined) {
+                summary = `${resultData.total_matches} matching resources`;
+            } else if (resultData && resultData.by_service !== undefined) {
+                summary = `Total cost ${resultData.currency || 'USD'} ${resultData.total_cost}`;
+            } else if (resultData && resultData.open_alerts) {
+                summary = `${resultData.open_alerts.length} open alerts`;
+            } else if (resultData && resultData.categories) {
+                summary = `${Object.values(resultData.categories).reduce((n, l) => n + l.length, 0)} benchmarks available`;
+            } else if (resultData && toolName === 'get_compliance_results' && resultData.benchmarks) {
+                summary = `${resultData.benchmarks.length} benchmark result(s)`;
+            } else if (resultData && toolName === 'get_run_status' && resultData.state) {
+                summary = `Run ${resultData.outcome || resultData.state}`;
+            } else if (resultData && toolName === 'get_plan') {
+                const p = resultData.summary;
+                summary = p ? `Plan: ${p.add || 0} to add, ${p.change || 0} to change, ${p.destroy || 0} to destroy` : 'Plan has no summary';
+            } else if (resultData && resultData.status === 'connected') {
                 summary = `Connected ${resultData.account_id} (${resultData.total_connected} total)`;
             } else if (resultData && resultData.status === 'already_connected') {
                 summary = `Already connected: ${resultData.account_id}`;

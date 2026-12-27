@@ -264,7 +264,10 @@ class UserManager(ManagerBase):
         :return: Encrypted JWT token string.
         """
         # Create a token with custom expiration
-        token = self.kms_manager.create_jwt(subject=username, expiry_hours=expiry_hours)
+        # Typed, so a reset link can't be used to sign in, and only reset tokens reset passwords.
+        token = self.kms_manager.create_jwt(
+            subject=username, expiry_hours=expiry_hours, additional_claims={"token_type": "password_reset"},
+        )
         return token
 
     async def send_password_reset_email(self, username: str):
@@ -345,7 +348,8 @@ class UserManager(ManagerBase):
             # Verify the JWT token
             payload = self.kms_manager.verify_jwt(token)
             username = payload.get("sub")
-            if not username:
+            # Only tokens issued as password-reset links: not sessions or API tokens.
+            if not username or payload.get("token_type") != "password_reset":
                 return False, "Invalid token"
 
             user_exists, _ = await self.user_exists(username)

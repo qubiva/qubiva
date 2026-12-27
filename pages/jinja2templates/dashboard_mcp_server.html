@@ -1,0 +1,62 @@
+{% extends "dashboard_base.html" %}
+
+{% block mcp_server_styles %}
+{{ super() }}
+<link rel="stylesheet" href="{{ static_content_url }}/static/plugins/toastr/toastr.min.css">
+{% endblock %}
+
+{% block title %}MCP Server - Qubiva Dashboard{% endblock %}
+
+{% block content %}
+<div class="row mb-2">
+  <div class="col-sm-6"><h4></h4></div>
+</div>
+
+<div class="card-header card-secondary">
+  <div class="info-box bg-docs">
+    <span class="info-box-icon"><i class="fas fa-plug"></i></span>
+    <div class="info-box-content">
+      <span class="info-box-text">Qubiva's MCP server lets any AI app or agent that supports MCP (IDEs, desktop assistants,
+        coding agents, your own agents) answer questions about your cloud and start benchmarks or plan-only runs.
+        People connect with their own API tokens, so the assistant has exactly that person's permissions.</span>
+    </div>
+  </div>
+  <h5 class="page-title">MCP Server</h5>
+</div>
+
+<div class="card-body" id="mcp-switch-card">
+  <div class="d-flex align-items-center mb-3">
+    <div class="custom-control custom-switch mr-3">
+      <input type="checkbox" class="custom-control-input" id="mcp-enabled-switch" disabled>
+      <label class="custom-control-label" for="mcp-enabled-switch">Allow AI assistants to connect</label>
+    </div>
+    <span id="mcp-switch-status" class="small"><i class="fas fa-spinner fa-spin"></i></span>
+  </div>
+
+  <dl class="row mb-0">
+    <dt class="col-sm-3">Endpoint</dt>
+    <dd class="col-sm-9"><code id="mcp-endpoint"></code></dd>
+
+    <dt class="col-sm-3">How people connect</dt>
+    <dd class="col-sm-9">Each person creates a token on <a href="/dashboard/api-tokens">API Tokens</a>, where the setup
+      instructions for their AI app are shown. A read-only token can read but never start anything.</dd>
+
+    <dt class="col-sm-3">What assistants can do</dt>
+    <dd class="col-sm-9">Read inventory, costs, compliance results, alerts and runs; run read-only live queries (needs
+      the Cloud Analyst permission); start benchmarks and plan-only runs. Nothing is ever applied or destroyed through
+      MCP.</dd>
+
+    <dt class="col-sm-3">Audit</dt>
+    <dd class="col-sm-9">Every call is recorded in the audit log as <code>mcp_tool_call</code>.</dd>
+
+    <dt class="col-sm-3">Guide</dt>
+    <dd class="col-sm-9"><a href="https://github.com/qubiva/qubiva/blob/main/docs/mcp.md" target="_blank" rel="noopener">MCP guide</a></dd>
+  </dl>
+</div>
+{% endblock %}
+
+{% block mcp_server_scripts %}
+{{ super() }}
+<script src="{{ static_content_url }}/static/plugins/toastr/toastr.min.js"></script>
+<script src="{{ static_content_url }}/static/custom/js/mcp.js?v=2"></script>
+{% endblock %}

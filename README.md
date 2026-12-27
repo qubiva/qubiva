@@ -125,7 +125,13 @@ This creates a Kubernetes Ingress resource only — it does not install an ingre
 
 **Other ingress methods:**
 
-If your cluster uses a service mesh, cloud load balancer, or another ingress method, skip `ingress.enabled` and expose the `qubiva` service (port 80) using whatever approach fits your environment.
+If your cluster uses a service mesh, cloud load balancer, or another ingress method, skip `ingress.enabled` and expose the `qubiva` service (port 80) using whatever approach fits your environment. Then tell Qubiva the address people use:
+
+```bash
+--set publicUrl=https://qubiva.yourdomain.com
+```
+
+**Public URL:** email links, SSO (SAML), cloud alert webhooks and the MCP setup instructions use this address. With ingress enabled it defaults to `https://<ingress.host>` (when `ingress.tls` is set); otherwise set `publicUrl`. The install notes warn when it is missing.
 
 **Retrieve the generated admin password:**
 
@@ -156,6 +162,7 @@ Qubiva brings these capabilities together into a single self-hosted Kubernetes-n
 - Multi-cloud resource discovery using SQL
 - Compliance benchmarks and policy enforcement
 - AI-powered infrastructure querying
+- MCP server: use Qubiva from any AI assistant, with your permissions
 - LLM spend governance and virtual key access control
 - Operational workflows and task management
 - Shared credentials and project isolation
@@ -200,6 +207,10 @@ Qubiva brings these capabilities together into a single self-hosted Kubernetes-n
 
 Query infrastructure in natural language using any OpenAI-compatible provider.
 
+- Live, read-only SQL against your cloud accounts
+- Instant answers from stored data: inventory, costs, compliance results, open alerts, run status and plans
+- Starts compliance benchmarks and plan-only Terraform/OpenTofu runs when you ask, with a live status card and a link to the run (nothing is applied without a person approving it)
+
 Supports:
 
 - OpenAI
@@ -207,6 +218,14 @@ Supports:
 - Groq
 - Google Gemini
 - Other OpenAI-compatible APIs
+
+### Use Qubiva from your AI assistant (MCP)
+
+Qubiva has a built-in MCP server at `/mcp`. Any AI app or agent that supports MCP (IDEs, desktop
+assistants, coding agents, your own agents) can ask about your inventory, costs, compliance
+results, alerts and Terraform/OpenTofu runs, using an API token and **your** permissions.
+Read-only tokens, every call audit-logged, and nothing is ever applied or destroyed through MCP.
+Setup: **API Tokens** page in Qubiva, or [docs/mcp.md](docs/mcp.md).
 
 ### AI Governance
 
@@ -231,7 +250,8 @@ Requires the AI Gateway (LiteLLM proxy) to be enabled in your Helm deployment. F
 
 - SAML 2.0 SSO
 - Organization and project-level RBAC
-- Full audit trails
+- Full audit trails (including every AI tool call)
+- API tokens, revocable, with a read-only option
 - Scheduled automation
 - Email alerts
 - GitHub integration
@@ -246,6 +266,7 @@ Requires the AI Gateway (LiteLLM proxy) to be enabled in your Helm deployment. F
 | Resource discovery (SQL) | ✓ | ✓ | ✓ |
 | Compliance benchmarks | ✓ | ✓ | ✓ |
 | AI-powered querying | ✓ | ✓ | ✓ |
+| MCP for AI assistants | ✓ | ✓ | ✓ |
 | Credential management | ✓ | ✓ | ✓ |
 
 Permissions the scanning credentials need: [docs/cloud-permissions.md](docs/cloud-permissions.md).

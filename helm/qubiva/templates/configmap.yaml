@@ -13,10 +13,13 @@ data:
         "log_level": {{ .Values.env.LOG_LEVEL | quote }}
       },
       "app": {
-        "base_url": "http://{{ include "qubiva.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local"
+        "base_url": {{ include "qubiva.publicUrl" . | quote }}
       },
       "terraform": {
         "engine": {{ .Values.iacEngine | quote }}
+      },
+      "mcp": {
+        "enabled": {{ .Values.mcp.enabled }}
       },
       {{- if .Values.cloudAnalyst.llm.provider }}
       "cloud_analyst": {

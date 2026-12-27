@@ -195,6 +195,7 @@
     {% block manage_sso_styles %}{% endblock %}
     {% block ai_governance_select2 %}{% endblock %}
     {% block ai_governance_styles %}{% endblock %}
+    {% block mcp_server_styles %}{% endblock %}
 </head>
 
 <body class="hold-transition sidebar-mini">
@@ -592,6 +593,12 @@
                                         <p>GitHub App Registration</p>
                                     </a>
                                 </li>
+                                <li class="nav-item" data-permission='["org_admin"]'>
+                                    <a href="/dashboard/mcp-server" class="nav-link {% if request.url.path == '/dashboard/mcp-server' %}nav-link-active{% endif %}">
+                                        <i class="fas fa-plug nav-icon"></i>
+                                        <p>MCP Server</p>
+                                    </a>
+                                </li>
                             </ul>
                         </li>
                         <li class="nav-item menu-open">
@@ -698,6 +705,7 @@
         {% block github_app_config_scripts %}{% endblock %}
         {% block manage_sso_scripts %}{% endblock %}
         {% block ai_governance_scripts %}{% endblock %}
+        {% block mcp_server_scripts %}{% endblock %}
         <script src="{{ static_content_url }}/static/custom/js/logout.js"></script>  
         <script src="{{ static_content_url }}/static/custom/js/sidebar.js"></script>
 

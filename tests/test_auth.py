@@ -106,7 +106,8 @@ async def test_bearer_token_auth():
     }
 
     with patch("app.auth_helpers.authenticator") as mock_authenticator:
-        mock_authenticator.get_current_user = AsyncMock(return_value=mock_user)
+        # Bearer auth returns the user and the token's claims (type, read-only flag).
+        mock_authenticator.authenticate_token = AsyncMock(return_value=(mock_user, {"token_type": "api"}))
 
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get(

@@ -7,6 +7,7 @@ Route modules import what they need from this module.
 
 import os
 import logging
+import time
 
 from dotenv import load_dotenv
 from fastapi.templating import Jinja2Templates
@@ -204,6 +205,55 @@ def is_analyst_ready() -> bool:
         llm_config.get("provider")
         and llm_config.get("model")
         and get_llm_api_key()
+    )
+
+
+def mcp_deployment_enabled() -> bool:
+    """Deployment setting (Helm mcp.enabled): off here means off for everyone."""
+    return (ConfigManager.get_config("mcp") or {}).get("enabled", True) is not False
+
+
+_mcp_admin_enabled = True  # org admin switch, cached from the database
+
+
+def mcp_enabled() -> bool:
+    """MCP is on when the deployment allows it and the org admin hasn't turned it off."""
+    return mcp_deployment_enabled() and _mcp_admin_enabled
+
+
+async def load_mcp_setting():
+    """Refresh the org admin's MCP switch from the database (all app instances)."""
+    global _mcp_admin_enabled
+    try:
+        doc = await db_manager.find_document("org_settings", {"setting": "mcp"})
+        _mcp_admin_enabled = (doc or {}).get("enabled", True) is not False
+    except Exception as e:
+        logging.getLogger("uvicorn.error").warning("Could not load MCP setting: %s", e)
+
+
+async def save_mcp_setting(enabled: bool, by: str):
+    global _mcp_admin_enabled
+    await db_manager.update_one_document(
+        "org_settings", {"setting": "mcp"},
+        {"$set": {"setting": "mcp", "enabled": bool(enabled), "changed_by": by}}, upsert=True,
+    )
+    _mcp_admin_enabled = bool(enabled)
+
+
+_last_mcp_use = 0.0
+MCP_POOL_WINDOW_SECONDS = 2 * 3600
+
+
+def mark_mcp_used():
+    global _last_mcp_use
+    _last_mcp_use = time.time()
+
+
+def query_pool_wanted() -> bool:
+    """Keep warm query pods only when something will use them: the Cloud
+    Analyst is configured, or MCP was used in the last two hours."""
+    return is_analyst_ready() or (
+        mcp_enabled() and time.time() - _last_mcp_use < MCP_POOL_WINDOW_SECONDS
     )
 
 

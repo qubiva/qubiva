@@ -62,6 +62,19 @@ Discovery runner image with tag.
 {{- end }}
 
 {{/*
+Public URL people and outside services use to reach Qubiva (email links, SSO,
+cloud alert webhooks, MCP setup). publicUrl wins; otherwise built from the
+ingress host (https when ingress TLS is set); otherwise empty (not set).
+*/}}
+{{- define "qubiva.publicUrl" -}}
+{{- if .Values.publicUrl }}
+{{- .Values.publicUrl | trimSuffix "/" }}
+{{- else if .Values.ingress.enabled }}
+{{- printf "%s://%s" (ternary "https" "http" (not (empty .Values.ingress.tls))) .Values.ingress.host }}
+{{- end }}
+{{- end }}
+
+{{/*
 Secret name — use existing or generate.
 */}}
 {{- define "qubiva.secretName" -}}

@@ -452,7 +452,7 @@ $(function () {
                     <div class="run-account-repo">
                         <div class="font-weight-bold">${runType.label}</div>
                         <small class="text-muted">
-                            ${Qubiva.escapeHtml(run.requested_by_user || run.requested_by || 'Unknown User')}${runType.phases ? ' · ' + Qubiva.escapeHtml(runType.phases.split(', ').join(' → ')) : ''}
+                            ${Qubiva.escapeHtml(run.requested_by_user || run.requested_by || 'Unknown User')}${runType.phases ? ' · ' + Qubiva.escapeHtml(runType.phases.split(', ').join(' → ')) : ''}${run.started_via ? ' · <i class="fas fa-robot"></i> via ' + Qubiva.escapeHtml(run.started_via) : ''}
                         </small>
                         ${sourceBadge}
                     </div>

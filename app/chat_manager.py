@@ -21,6 +21,8 @@ from app.llm.provider_factory import create_provider
 from app.cloud_schema import CloudSchemaRegistry
 from app.query_session import QuerySessionManager
 from app.access import has_project_permission
+from app.tools import ANALYST_TOOL_ORDER, ToolContext, list_accounts, listed_tools, run_tool
+from app.tools.cloud_tools import extract_accounts
 
 logger = logging.getLogger('uvicorn.error')
 
@@ -166,326 +168,11 @@ def _strip_tool_json_from_text(content: str, tool_names: List[str]) -> str:
 # ── Tool definitions exposed to the LLM ─────────────────────────────
 
 def _build_tools(scope: str) -> List[LLMTool]:
-    """Build the set of LLM tools available for a chat session."""
-    tools = [
-        LLMTool(
-            name="list_available_accounts",
-            description=(
-                "List cloud accounts the user can access. Returns account IDs, "
-                "cloud platforms, project names, and aliases. Use this to show "
-                "the user what accounts are available before connecting to them. "
-                "This reads metadata from the database — no live cloud connection needed."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {},
-            },
-        ),
-        LLMTool(
-            name="connect_account",
-            description=(
-                "Connect a cloud account to this session so you can run queries "
-                "against it. You MUST call this before running any SQL query. "
-                "Pass the platform (aws/gcp/azure) and account_id. After connecting, "
-                "use bare table names in queries (e.g. aws_s3_bucket, NOT "
-                "aws_123456789.aws_s3_bucket). Do NOT use schema prefixes."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "platform": {
-                        "type": "string",
-                        "description": "Cloud platform: aws, gcp, or azure",
-                    },
-                    "account_id": {
-                        "type": "string",
-                        "description": "The cloud account ID to connect",
-                    },
-                },
-                "required": ["platform", "account_id"],
-            },
-        ),
-        LLMTool(
-            name="search_tables",
-            description=(
-                "Search for cloud resource tables matching keywords. Use this to "
-                "find which tables are available for querying cloud resources. "
-                "Returns table names, descriptions, and column counts. "
-                "This searches the static schema registry — no connection needed."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "keywords": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": (
-                            "Keywords to search for (e.g. ['s3', 'bucket'] "
-                            "or ['ec2', 'instance', 'public'])"
-                        ),
-                    },
-                },
-                "required": ["keywords"],
-            },
-        ),
-        LLMTool(
-            name="get_table_schema",
-            description=(
-                "Get the full column schema for a specific cloud resource table. "
-                "Returns column names, types, and descriptions. Use this "
-                "after search_tables to understand the available columns "
-                "before writing a query."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "table_name": {
-                        "type": "string",
-                        "description": "The exact table name (e.g. 'aws_s3_bucket')",
-                    },
-                },
-                "required": ["table_name"],
-            },
-        ),
-        LLMTool(
-            name="run_query",
-            description=(
-                "Execute a SQL query against connected cloud accounts. "
-                "You must connect_account first. Use PostgreSQL-compatible "
-                "syntax. Always include a LIMIT clause (max 200 rows) and select "
-                "only needed columns. Provide a brief explanation of what the query does."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "sql": {
-                        "type": "string",
-                        "description": "The SQL query to execute",
-                    },
-                    "explanation": {
-                        "type": "string",
-                        "description": "Brief explanation of what this query does",
-                    },
-                },
-                "required": ["sql", "explanation"],
-            },
-        ),
-        LLMTool(
-            name="list_project_workspaces",
-            description=(
-                "List all Terraform workspaces in a project. "
-                "Returns workspace names with their cloud account and "
-                "Terraform version. At org scope you MUST pass project_name."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "project_name": {
-                        "type": "string",
-                        "description": (
-                            "Project name to query. Required at org scope, "
-                            "optional at project scope (defaults to current project)."
-                        ),
-                    },
-                },
-            },
-        ),
-        LLMTool(
-            name="get_request_history",
-            description=(
-                "Get recent run history for a project. Returns "
-                "request IDs, types, status, timestamps, and who requested "
-                "them. Use this to audit infrastructure changes and runs. "
-                "At org scope you MUST pass project_name."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "project_name": {
-                        "type": "string",
-                        "description": (
-                            "Project name to query. Required at org scope, "
-                            "optional at project scope (defaults to current project)."
-                        ),
-                    },
-                    "request_type": {
-                        "type": "string",
-                        "description": (
-                            "Filter by request type: 'terraform_run' (for "
-                            "Terraform plan/apply/destroy), 'query_run' (for "
-                            "cloud queries and benchmarks), 'discovery_run' "
-                            "(for cloud resource discovery), or leave empty for "
-                            "all types"
-                        ),
-                    },
-                    "page": {
-                        "type": "integer",
-                        "description": "Page number (default 1)",
-                    },
-                },
-            },
-        ),
-        LLMTool(
-            name="get_request_details",
-            description=(
-                "Get detailed information about a specific run. Returns "
-                "full metadata including state, error details, workspace, "
-                "cloud account, timing, and for terraform_run the specific "
-                "operation (plan/apply/destroy). "
-                "At org scope you MUST pass project_name."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "request_id": {
-                        "type": "string",
-                        "description": "The request ID to look up",
-                    },
-                    "project_name": {
-                        "type": "string",
-                        "description": (
-                            "Project name. Required at org scope, "
-                            "optional at project scope."
-                        ),
-                    },
-                },
-                "required": ["request_id"],
-            },
-        ),
-        LLMTool(
-            name="get_request_logs",
-            description=(
-                "Retrieve the execution logs for a specific run. Returns "
-                "the full log output from the Terraform or discovery runner "
-                "pod. Use this to see what happened during a run — terraform "
-                "plan output, apply changes, query results, errors, etc. "
-                "At org scope you MUST pass project_name."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "request_id": {
-                        "type": "string",
-                        "description": "The request ID whose logs to fetch",
-                    },
-                    "project_name": {
-                        "type": "string",
-                        "description": (
-                            "Project name. Required at org scope, "
-                            "optional at project scope."
-                        ),
-                    },
-                },
-                "required": ["request_id"],
-            },
-        ),
-        LLMTool(
-            name="get_project_members",
-            description=(
-                "List all members of a project. Returns usernames "
-                "(email addresses) of people who have access. "
-                "At org scope you MUST pass project_name."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "project_name": {
-                        "type": "string",
-                        "description": (
-                            "Project name to query. Required at org scope, "
-                            "optional at project scope (defaults to current project)."
-                        ),
-                    },
-                },
-            },
-        ),
-        LLMTool(
-            name="list_benchmarks",
-            description=(
-                "List available compliance benchmarks that can be run against "
-                "the cloud account. Returns benchmark and control names "
-                "(e.g., CIS, NIST, PCI DSS, SOC 2). Use this to discover "
-                "which benchmarks are available before running one."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {},
-            },
-        ),
-        LLMTool(
-            name="get_audit_log",
-            description=(
-                "Query the audit trail to see who performed configuration "
-                "changes in Qubiva. Returns a log of mutations — who "
-                "created/updated/deleted projects, cloud accounts, credentials, "
-                "workspaces, users, and git repos. Filter by target type, "
-                "action, or user. At org scope you MUST pass project_name."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "project_name": {
-                        "type": "string",
-                        "description": (
-                            "Project name to query. Required at org scope, "
-                            "optional at project scope (defaults to current project)."
-                        ),
-                    },
-                    "target_type": {
-                        "type": "string",
-                        "description": (
-                            "Filter by resource type: 'project', 'cloud_account', "
-                            "'credential', 'workspace', 'user', 'github_repo', "
-                            "or leave empty for all"
-                        ),
-                    },
-                    "action": {
-                        "type": "string",
-                        "description": (
-                            "Filter by action: 'create_project', 'update_credential', "
-                            "'delete_cloud_account', 'add_member', etc. "
-                            "Leave empty for all actions"
-                        ),
-                    },
-                    "user_filter": {
-                        "type": "string",
-                        "description": "Filter by who performed the action (username/email)",
-                    },
-                    "days_back": {
-                        "type": "integer",
-                        "description": "How many days back to search (default 30, max 365)",
-                    },
-                },
-            },
-        ),
-        LLMTool(
-            name="run_benchmark",
-            description=(
-                "Run a compliance benchmark or control check against the live "
-                "cloud infrastructure. Returns a summary of passed/failed/"
-                "skipped controls with failure details. Benchmarks evaluate "
-                "security and compliance posture (CIS, NIST, PCI DSS, etc.). "
-                "Use list_benchmarks first to see available benchmarks. "
-                "NOTE: Full benchmark suites can take 2-5 minutes to complete."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "benchmark": {
-                        "type": "string",
-                        "description": (
-                            "The benchmark or control to run (e.g., "
-                            "'benchmark.cis_v150', 'control.cis_v150_1_4'). "
-                            "Use the name from list_benchmarks."
-                        ),
-                    },
-                },
-                "required": ["benchmark"],
-            },
-        ),
+    """Tools offered to the model (declared once in app/tools, shared with MCP)."""
+    return [
+        LLMTool(name=spec.name, description=spec.description, parameters=spec.parameters)
+        for spec in listed_tools(ANALYST_TOOL_ORDER)
     ]
-
-    return tools
 
 
 def _build_system_prompt(
@@ -576,17 +263,26 @@ def _build_system_prompt(
 6. If a tool fails, explain the error in plain English. Do not retry with the same arguments.
 7. For multi-part questions, handle them ONE STEP at a time. Do NOT plan all steps upfront — execute each step, see the result, then proceed.
 8. ACT IMMEDIATELY. Never say "let me do X" and then stop. Always execute the tool call in the same response. If you plan to call a tool, CALL IT — do not wait for user confirmation.
+9. Start runs (`start_benchmark`, `start_plan`) ONLY when the user asks for one. Right after starting, tell the user it started, what it is, and give the link from the result, so they can follow it. Nothing is ever applied or destroyed by you: plans are approved by a person in Qubiva.
 
-## Two Categories of Data — NEVER mix them
+## Data — pick the right source
+
+**Stored data (instant — prefer this first)**
+Inventory, resources by type/region/tag, costs and cost trend, compliance results, open alerts — from the latest discovery and benchmark runs.
+Use: `get_inventory_summary`, `find_resources`, `get_costs`, `get_compliance_results`, `list_open_alerts`. Always say when the data is from (`discovered_at` / `ran_at`).
 
 **Category A: Live Cloud Resources (use `run_query` with SQL)**
-S3 buckets, EC2 instances, IAM users, VPCs, security groups, etc.
+S3 buckets, EC2 instances, IAM users, VPCs, security groups, etc. Use when the user needs the current state or details stored data doesn't have.
 Requires: connect_account first, then search_tables → get_table_schema → run_query.
 
 **Category B: Qubiva Platform Data (use dedicated tools, NO SQL)**
 Terraform runs, workspaces, project members, audit logs, run logs.
 These are NOT queryable via SQL. There are NO SQL tables for them.
-Use: `get_request_history`, `get_request_details`, `get_request_logs`, `list_project_workspaces`, `get_project_members`, `get_audit_log`.
+Use: `get_request_history`, `get_request_details`, `get_request_logs`, `list_project_workspaces`, `get_project_members`, `get_audit_log`, `get_run_status`, `get_plan`.
+
+**Runs you can start (only when asked)**
+- `list_benchmarks` → `start_benchmark(category, benchmark_id)` → `get_run_status` → `get_compliance_results`
+- `start_plan(workspace_name)` (plan only) → `get_run_status` → `get_plan`
 
 ## Tools
 
@@ -670,72 +366,29 @@ class ChatManager:
             project_name, ["project_analyst_use"],
         )
 
-    # Permission each metadata tool needs, matching the REST endpoint that
-    # serves the same data.
-    TOOL_PROJECT_PERMISSIONS = {
-        "list_project_workspaces": ["project_get"],        # GET .../workspaces
-        "get_project_members": ["project_get"],            # GET .../members
-        "get_request_history": ["project_workspace_execute"],  # GET .../requests/{id}
-        "get_request_details": ["project_workspace_execute"],  # GET .../requests/{id}
-        "get_request_logs": ["project_workspace_execute"],     # GET .../logs/download
-        "get_audit_log": ["project_get"],
-    }
-
-    async def _resolve_tool_project(
-        self, conv: dict, args: dict, tool_name: str, org_roles: Optional[List[str]]
-    ):
-        """Pick the project a metadata tool may read, or explain why not.
-
-        The project name comes from the model, so it is never trusted:
-        project and account chats are limited to their own project, and org
-        chats to projects where the user has analyst access. The user must
-        also hold the permission the matching REST endpoint requires.
-
-        Returns (project_name, None) or (None, error_dict).
-        """
-        own_project = conv.get("project_name")
-        requested = args.get("project_name") or own_project
-        if not requested:
-            return None, {"error": "project_name is required. Call list_available_accounts first — it returns a 'projects' list with all accessible project names."}
-
-        user = conv.get("user", "")
-        if conv.get("scope") != "org":
-            if requested != own_project:
-                return None, {"error": f"This conversation is limited to project '{own_project}'."}
-        else:
-            if requested not in await self._get_user_accessible_projects(user):
-                return None, {"error": f"Project '{requested}' not found or not accessible."}
-            if not await self._check_project_access(user, requested, org_roles):
-                return None, {"error": f"You do not have analyst permission on project '{requested}'."}
-
-        required = self.TOOL_PROJECT_PERMISSIONS.get(tool_name, ["project_get"])
-        if not await has_project_permission(
-            self.project_manager, self.rbac, user, org_roles, requested, required
-        ):
-            return None, {"error": f"You do not have permission to view this in project '{requested}'."}
-        return requested, None
-
-    async def _get_user_accessible_projects(self, username: str) -> List[str]:
-        """Get list of project names the user has access to.
-
-        Uses get_project_details_for_projects which respects membership.
-        Returns project names as a list of strings.
-        """
-        try:
-            # Check if user is org admin (wildcard access)
-            user_doc = await self.db.find_document("users", {"username": username})
-            org_roles = (user_doc or {}).get("org_roles", [])
-            is_org_admin = "org_admin" in org_roles
-
-            success, project_details = await self.project_manager.get_project_details_for_projects(
-                username, project_names=None, is_org_user=is_org_admin,
-            )
-            if not success or not project_details:
-                return []
-            return list(project_details.keys())
-        except Exception as e:
-            logger.warning("Failed to get accessible projects for %s: %s", username, e)
-            return []
+    def _tool_context(self, conversation_id: str, conv: dict, org_roles: Optional[List[str]]) -> ToolContext:
+        """Who is calling the tools, and the limits of this conversation."""
+        connected = self.session_manager.get_connected_accounts(conversation_id) if self.session_manager else []
+        return ToolContext(
+            user=conv.get("user", ""),
+            org_roles=org_roles or [],
+            session_key=conversation_id,
+            project_manager=self.project_manager,
+            rbac=self.rbac,
+            session_manager=self.session_manager,
+            schema_registry=getattr(self, "schema_registry", None),
+            request_tracker=self.request_tracker,
+            log_streamer=self.log_streamer,
+            audit_logger=self.audit_logger,
+            db=self.db,
+            config_manager=getattr(self, "config_manager", None),
+            scope=conv.get("scope", "account"),
+            # Project and account chats stay in their project; org chats may use
+            # any project where the user has analyst access.
+            fixed_project=None if conv.get("scope") == "org" else conv.get("project_name"),
+            platform_hint=conv.get("cloud_platform") or (connected[0]["platform"] if connected else None),
+            per_project_permission=["project_analyst_use"],
+        )
 
     async def _get_provider(self) -> BaseLLMProvider:
         """Get or create the LLM provider from config."""
@@ -982,12 +635,9 @@ class ChatManager:
         max_tool_calls = session_config.get("max_tool_calls_per_turn", 5)
 
         # Fetch available accounts so the model knows the exact IDs
-        fake_conv = {
-            "scope": conv["scope"],
-            "user": conv.get("user", ""),
-            "project_name": conv.get("project_name"),
-        }
-        available_accounts_data = await self._tool_list_available_accounts(fake_conv)
+        available_accounts_data = await list_accounts(
+            self._tool_context(conversation_id, conv, org_roles)
+        )
         available_accounts = available_accounts_data.get("accounts", [])
 
         # Build system prompt with current connected accounts status
@@ -1192,469 +842,29 @@ class ChatManager:
         tool_call: LLMToolCall,
         org_roles: Optional[List[str]] = None,
     ) -> dict:
-        """Execute a single tool call and return the result."""
-        args = tool_call.arguments
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except json.JSONDecodeError:
-                return {"error": f"Invalid tool arguments: {args}"}
-        if not isinstance(args, dict):
-            args = {}
-
-        if tool_call.name in self.TOOL_PROJECT_PERMISSIONS:
-            project, denied = await self._resolve_tool_project(
-                conv, args, tool_call.name, org_roles
-            )
-            if denied:
-                return denied
-            args = {**args, "project_name": project}
-
-        # Determine platform for schema searches — use connected accounts or conv hint
-        connected = self.session_manager.get_connected_accounts(conversation_id)
-        platform = conv.get("cloud_platform")
-        if not platform and connected:
-            platform = connected[0]["platform"]
-
-        if tool_call.name == "list_available_accounts":
-            return await self._tool_list_available_accounts(conv)
-
-        elif tool_call.name == "connect_account":
-            return await self._tool_connect_account(conversation_id, conv, args)
-
-        elif tool_call.name == "search_tables":
-            keywords = args.get("keywords", [])
-            results = self.schema_registry.search_tables(
-                platform, keywords, limit=15
-            )
-            return {"tables": results}
-
-        elif tool_call.name == "get_table_schema":
-            table_name = args.get("table_name", "")
-            schema = self.schema_registry.get_table_schema(platform, table_name)
-            if schema:
-                return schema
-            return {"error": f"Table '{table_name}' not found in schema registry"}
-
-        elif tool_call.name == "run_query":
-            sql = args.get("sql", "")
-            explanation = args.get("explanation", "")
-            result = await self.session_manager.execute_query(
-                conversation_id, sql
-            )
-            if result.error:
-                return {"error": result.error, "sql": sql}
-            return {
-                "columns": result.columns,
-                "rows": result.rows,
-                "row_count": result.row_count,
-                "truncated": result.truncated,
-                "sql": sql,
-                "explanation": explanation,
-            }
-
-        elif tool_call.name == "list_cloud_accounts":
-            # Legacy alias — redirect to list_available_accounts
-            return await self._tool_list_available_accounts(conv)
-
-        elif tool_call.name == "list_project_workspaces":
-            project = args.get("project_name") or conv.get("project_name")
-            if not project:
-                return {"error": "project_name is required. Call list_available_accounts first — it returns a 'projects' list with all accessible project names."}
-            try:
-                result = await self.project_manager.list_workspaces(project)
-                workspaces = result
-                if isinstance(result, tuple):
-                    _, workspaces = result
-                sanitized = [
-                    {
-                        "workspace_name": w.get("name") or w.get("workspace_name"),
-                        "terraform_version": w.get("terraform_version", ""),
-                        "cloud_platform": w.get("cloud_platform", ""),
-                        "account_id": w.get("cloud_account", "") if isinstance(w.get("cloud_account"), str) else w.get("cloud_account", {}).get("account_id", ""),
-                        "github_repo": w.get("github_repo_name", ""),
-                    }
-                    for w in (workspaces or [])
-                ]
-                return {"workspaces": sanitized}
-            except Exception as e:
-                return {"error": f"Failed to list workspaces: {e}"}
-
-        elif tool_call.name == "get_request_history":
-            if not self.request_tracker:
-                return {"error": "Request history is not available"}
-            project = args.get("project_name") or conv.get("project_name")
-            if not project:
-                return {"error": "project_name is required. Call list_available_accounts first — it returns a 'projects' list with all accessible project names."}
-            try:
-                req_type = args.get("request_type") or None
-                page = args.get("page", 1)
-                success, result = await self.request_tracker.list_requests(
-                    project_name=project,
-                    request_type=req_type,
-                    page=page,
-                    page_size=15,
-                )
-                if not success:
-                    return {"error": str(result)}
-                runs = result.get("runs", [])
-                sanitized = [
-                    {
-                        "request_id": r.get("request_id"),
-                        "request_type": r.get("request_type"),
-                        "state": r.get("state"),
-                        "requested_by": r.get("requested_by"),
-                        "requested_on": str(r.get("requested_on", "")),
-                        "workspace_name": r.get("workspace_name", ""),
-                        "cloud_platform": r.get("cloud_platform", ""),
-                        "account_id": r.get("account_id", ""),
-                    }
-                    for r in runs
-                ]
-                return {
-                    "requests": sanitized,
-                    "total": result.get("total", 0),
-                    "page": result.get("page", 1),
-                    "total_pages": result.get("total_pages", 1),
-                }
-            except Exception as e:
-                return {"error": f"Failed to get request history: {e}"}
-
-        elif tool_call.name == "get_request_details":
-            if not self.request_tracker:
-                return {"error": "Request details are not available"}
-            project = args.get("project_name") or conv.get("project_name")
-            if not project:
-                return {"error": "project_name is required. Use get_request_history with a project_name first to find request IDs."}
-            try:
-                request_id = args.get("request_id", "")
-                success, result = await self.request_tracker.get_request_details(request_id)
-                if not success:
-                    return {"error": str(result)}
-                # Verify the request belongs to the resolved project
-                if result.get("project_name") != project:
-                    return {"error": "Request not found in the specified project"}
-                details = {
-                    "request_id": result.get("request_id"),
-                    "request_type": result.get("request_type"),
-                    "state": result.get("state"),
-                    "requested_by": result.get("requested_by"),
-                    "requested_on": str(result.get("requested_on", "")),
-                    "workspace_name": result.get("workspace_name", ""),
-                    "cloud_platform": result.get("cloud_platform", ""),
-                    "account_id": result.get("account_id", ""),
-                    "error": result.get("error"),
-                    "completed_on": str(result.get("completed_on", "")),
-                }
-                # Include terraform-specific fields
-                if result.get("terraform_operation"):
-                    details["terraform_operation"] = result["terraform_operation"]
-                if result.get("terraform_version"):
-                    details["terraform_version"] = result["terraform_version"]
-                # Include run type for query/benchmark runs
-                if result.get("run_type"):
-                    details["run_type"] = result["run_type"]
-                if result.get("benchmark_id"):
-                    details["benchmark_id"] = result["benchmark_id"]
-                return details
-            except Exception as e:
-                return {"error": f"Failed to get request details: {e}"}
-
-        elif tool_call.name == "get_request_logs":
-            request_id = args.get("request_id", "")
-            if not request_id:
-                return {"error": "request_id is required"}
-            project = args.get("project_name") or conv.get("project_name")
-            if not project:
-                return {"error": "project_name is required. Use get_request_history with a project_name first to find request IDs."}
-            # Verify the request belongs to the resolved project (deny if unsure)
-            if not self.request_tracker:
-                return {"error": "Request logs are not available"}
-            try:
-                success, result = await self.request_tracker.get_request_details(request_id)
-            except Exception as e:
-                return {"error": f"Failed to look up request: {e}"}
-            if not success:
-                return {"error": str(result)}
-            if result.get("project_name") != project:
-                return {"error": "Request not found in the specified project"}
-            # Fetch logs
-            if not self.log_streamer:
-                return {"error": "Log retrieval is not available"}
-            try:
-                log_text = await self.log_streamer.get_full_logs(request_id)
-                if not log_text:
-                    return {"error": "No logs found for this request. The logs may have expired or the run may not have produced output."}
-                # Truncate if too long for LLM context
-                max_log_chars = 15000
-                truncated = len(log_text) > max_log_chars
-                if truncated:
-                    log_text = log_text[:max_log_chars] + "\n... [logs truncated]"
-                return {
-                    "request_id": request_id,
-                    "logs": log_text,
-                    "truncated": truncated,
-                }
-            except Exception as e:
-                return {"error": f"Failed to retrieve logs: {e}"}
-
-        elif tool_call.name == "get_project_members":
-            project = args.get("project_name") or conv.get("project_name")
-            if not project:
-                return {"error": "project_name is required. Call list_available_accounts first — it returns a 'projects' list with all accessible project names."}
-            try:
-                result = await self.project_manager.get_project_members(project)
-                members = result
-                if isinstance(result, tuple):
-                    _, members = result
-                return {"members": members or []}
-            except Exception as e:
-                return {"error": f"Failed to get project members: {e}"}
-
-        elif tool_call.name == "get_audit_log":
-            if not self.audit_logger:
-                return {"error": "Audit log is not available"}
-            project = args.get("project_name") or conv.get("project_name")
-            if not project:
-                return {"error": "project_name is required. Call list_available_accounts first — it returns a 'projects' list with all accessible project names."}
-            try:
-                target_type = args.get("target_type", "")
-                action_filter = args.get("action", "")
-                user_filter = args.get("user_filter", "")
-                days_back = min(args.get("days_back", 30), 365)
-                events = await self.audit_logger.query_events(
-                    project_name=project,
-                    target_type=target_type,
-                    action=action_filter,
-                    user=user_filter,
-                    limit=50,
-                    days_back=days_back,
-                )
-                return {
-                    "events": events,
-                    "count": len(events),
-                    "project": project,
-                    "filters": {
-                        "target_type": target_type or "all",
-                        "action": action_filter or "all",
-                        "user": user_filter or "all",
-                        "days_back": days_back,
-                    },
-                }
-            except Exception as e:
-                return {"error": f"Failed to query audit log: {e}"}
-
-        elif tool_call.name == "list_benchmarks":
-            result = await self.session_manager.exec_in_pod(
-                conversation_id,
-                ["/bin/sh", "-c",
-                 "cd /home/runner/workspace && sp check list 2>&1"],
-                timeout=30,
-            )
-            if "error" in result:
-                return result
-            output = result.get("output", "")
-            if not output.strip():
-                return {"error": "No benchmarks available. The compliance mod may still be installing — try again in a moment."}
-            # Parse the list output into structured entries
-            benchmarks = []
-            for line in output.strip().splitlines():
-                line = line.strip()
-                if not line or line.startswith("BENCHMARK") or line.startswith("---"):
-                    continue
-                benchmarks.append(line)
-            return {"benchmarks": benchmarks}
-
-        elif tool_call.name == "run_benchmark":
-            benchmark = args.get("benchmark", "").strip()
-            if not benchmark:
-                return {"error": "benchmark name is required"}
-            # Validate benchmark name to prevent command injection
-            if not re.match(r'^[a-zA-Z0-9_.]+$', benchmark):
-                return {"error": "Invalid benchmark name — only letters, numbers, underscores, and dots are allowed"}
-            session_config = (
-                self.config_manager.get_config("cloud_analyst") or {}
-            ).get("session", {})
-            bench_timeout = session_config.get("benchmark_timeout_seconds", 300)
-
-            result = await self.session_manager.exec_in_pod(
-                conversation_id,
-                ["/bin/sh", "-c",
-                 f"cd /home/runner/workspace && sp check {benchmark} --output json --progress=false 2>&1"],
-                timeout=bench_timeout,
-            )
-            if "error" in result:
-                return result
-            output = result.get("output", "")
-            # Try to parse as JSON and extract summary
-            try:
-                data = json.loads(output)
-                return self._extract_benchmark_summary(data)
-            except (json.JSONDecodeError, ValueError):
-                # Return raw output (possibly an error message from the query engine)
-                if len(output) > 15000:
-                    output = output[:15000] + "\n... [output truncated]"
-                return {"raw_output": output}
-
-        return {"error": f"Unknown tool: {tool_call.name}"}
-
-    def _extract_benchmark_summary(self, data: dict) -> dict:
-        """Extract a concise summary from benchmark check JSON output."""
-        summary_raw = data.get("summary", {})
-        status_counts = summary_raw.get("status", {})
-        result = {
-            "title": data.get("title", data.get("name", "")),
-            "status": data.get("status", ""),
-            "summary": {
-                "total": status_counts.get("total", 0),
-                "ok": status_counts.get("ok", 0),
-                "alarm": status_counts.get("alarm", 0),
-                "error": status_counts.get("error", 0),
-                "skip": status_counts.get("skip", 0),
-                "info": status_counts.get("info", 0),
-            },
-        }
-
-        # Collect failed controls (alarm + error status)
-        failed = []
-        self._collect_failed_controls(data, failed)
-
-        result["failed_controls"] = failed[:50]
-        if len(failed) > 50:
-            result["total_failures"] = len(failed)
-            result["note"] = f"Showing 50 of {len(failed)} failed controls"
-        return result
-
-    def _collect_failed_controls(self, node: dict, failed: list):
-        """Recursively collect failed controls from benchmark JSON."""
-        if node.get("type") == "control" and node.get("status") in ("alarm", "error"):
-            # Gather sample failure reasons from results
-            reasons = []
-            for r in (node.get("results") or [])[:5]:
-                if r.get("status") in ("alarm", "error"):
-                    reasons.append({
-                        "status": r.get("status"),
-                        "reason": r.get("reason", ""),
-                        "resource": r.get("resource", ""),
-                    })
-            failed.append({
-                "name": node.get("name", ""),
-                "title": node.get("title", ""),
-                "status": node.get("status"),
-                "failed_resources": len([
-                    r for r in (node.get("results") or [])
-                    if r.get("status") in ("alarm", "error")
-                ]),
-                "sample_failures": reasons,
-            })
-            return
-
-        for child in node.get("children", []):
-            self._collect_failed_controls(child, failed)
-
-    @staticmethod
-    def _extract_accounts(result) -> list:
-        """Safely extract account list from get_cloud_accounts_by_project_name.
-
-        The method returns either a list, or a tuple (bool, list|str).
-        When no accounts exist it returns (False, "error message").
-        """
-        if isinstance(result, list):
-            return result
-        if isinstance(result, tuple):
-            ok, data = result
-            if ok and isinstance(data, list):
-                return data
-        return []
-
-    async def _tool_list_available_accounts(self, conv: dict) -> dict:
-        """Handle the list_available_accounts tool call."""
-        try:
-            scope = conv.get("scope", "account")
-            user = conv.get("user", "")
-
-            if scope == "org":
-                # Org scope: list accounts from all projects the user has access to
-                all_accounts = []
-                user_projects = await self._get_user_accessible_projects(user)
-                for proj_name in user_projects:
-                    accounts = self._extract_accounts(
-                        await self.project_manager.get_cloud_accounts_by_project_name(proj_name)
-                    )
-                    for a in accounts:
-                        all_accounts.append({
-                            "account_id": a.get("account_id"),
-                            "cloud_platform": a.get("cloud_platform"),
-                            "alias": a.get("alias", ""),
-                            "project_name": proj_name,
-                        })
-                return {"accounts": all_accounts, "projects": user_projects, "scope": "org"}
-            else:
-                # Project/account scope: list accounts from this project
-                project_name = conv.get("project_name", "")
-                accounts = self._extract_accounts(
-                    await self.project_manager.get_cloud_accounts_by_project_name(project_name)
-                )
-                sanitized = [
-                    {
-                        "account_id": a.get("account_id"),
-                        "cloud_platform": a.get("cloud_platform"),
-                        "alias": a.get("alias", ""),
-                        "project_name": project_name,
-                    }
-                    for a in accounts
-                ]
-                return {"accounts": sanitized, "projects": [project_name], "scope": scope}
-        except Exception as e:
-            return {"error": f"Failed to list accounts: {e}"}
-
-    async def _tool_connect_account(
-        self, conversation_id: str, conv: dict, args: dict
-    ) -> dict:
-        """Handle the connect_account tool call."""
-        platform = args.get("platform", "").lower()
-        account_id = args.get("account_id", "")
-
-        if not platform or not account_id:
-            return {"error": "Both platform and account_id are required"}
-        if platform not in ("aws", "gcp", "azure"):
-            return {"error": f"Unsupported platform: {platform}. Use aws, gcp, or azure."}
-
-        # Determine which project this account belongs to
-        project_name = conv.get("project_name")
-        if not project_name:
-            # Org scope — need to find which project this account belongs to
-            project_name = await self._find_project_for_account(
-                conv.get("user", ""), platform, account_id
-            )
-            if not project_name:
-                return {"error": f"Account {account_id} not found in any accessible project"}
-
-        result = await self.session_manager.connect_account(
-            conversation_id=conversation_id,
-            platform=platform,
-            account_id=account_id,
-            project_name=project_name,
+        """Run one tool call through the shared registry (permissions checked there)."""
+        return await run_tool(
+            self._tool_context(conversation_id, conv, org_roles),
+            tool_call.name,
+            tool_call.arguments,
         )
-        return result
 
-    async def _find_project_for_account(
-        self, user: str, platform: str, account_id: str
-    ) -> Optional[str]:
-        """Find which project a cloud account belongs to (for org scope)."""
-        try:
-            user_projects = await self._get_user_accessible_projects(user)
-            for proj_name in user_projects:
-                accounts = self._extract_accounts(
-                    await self.project_manager.get_cloud_accounts_by_project_name(proj_name)
-                )
-                for a in accounts:
-                    if (a.get("account_id") == account_id
-                            and a.get("cloud_platform", "").lower() == platform):
-                        return proj_name
-        except Exception as e:
-            logger.warning("Failed to find project for account %s: %s", account_id, e)
-        return None
+    async def get_run_status(
+        self, conversation_id: str, run_id: str, project_name: Optional[str],
+        user: str, org_roles: Optional[List[str]] = None,
+    ) -> dict:
+        """Live status of a run the model started, for the chat's run card.
+
+        Same checks as the get_run_status tool: the conversation must be the
+        user's, and the run must be in a project this chat may read.
+        """
+        conv = await self.db.find_document(COLLECTION, {"conversation_id": conversation_id})
+        if not conv or conv.get("user") != user:
+            return {"error": "Conversation not found"}
+        args = {"run_id": run_id}
+        if project_name:
+            args["project_name"] = project_name
+        return await run_tool(self._tool_context(conversation_id, conv, org_roles), "get_run_status", args)
 
     async def _detect_platform(self, project_name: str) -> Optional[str]:
         """Detect the cloud platform(s) from a project's cloud accounts.
@@ -1664,7 +874,7 @@ class ChatManager:
         the session pod pre-installs every plugin at startup.
         """
         try:
-            accounts = self._extract_accounts(
+            accounts = extract_accounts(
                 await self.project_manager.get_cloud_accounts_by_project_name(project_name)
             )
             if accounts:
