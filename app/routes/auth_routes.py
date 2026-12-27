@@ -132,6 +132,7 @@ async def list_api_tokens(user: dict = Depends(authenticate_http_user)):
             "created_at": created_str,
             "expires_at": expires_at,
             "expired": expired,
+            "read_only": bool(t.get("read_only")),
         })
 
     return {"api_tokens": token_list}
@@ -151,6 +152,7 @@ async def generate_api_token(
         username=user["username"],
         expiry=expiry,
         token_name=request.token_name,
+        read_only=request.read_only,
     )
 
     if success:

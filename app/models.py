@@ -439,6 +439,7 @@ class Models:
         token_name: str = Field(..., pattern=r"^[a-zA-Z0-9]+$", description="Alphanumeric token name without spaces")
         expiry_hours: int | None = Field(default=None, ge=1, le=2160, description="Expiry in hours (1-2160, max 90 days)")
         expiry_days: int | None = Field(default=None, ge=1, le=90, description="Expiry in days (1-90)")
+        read_only: bool = Field(default=False, description="Refuse any change (recommended for AI tools such as MCP clients)")
 
         @model_validator(mode="after")
         def validate_expiry(self):

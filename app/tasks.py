@@ -637,7 +637,7 @@ class TasksConfig:
             logger.error(f"Failed to get comments for task '{task_id}' in project {project_name}: {str(e)}")
             return False, f"Failed to get comments: {str(e)}"
 
-    async def edit_comment(self, project_name, task_id, comment_timestamp, new_content, editor_username):
+    async def edit_comment(self, project_name, task_id, comment_timestamp, new_content, editor_username, previous=None):
         """
         Edit a specific comment in a task's discussion.
         Only the original author can edit their comment.
@@ -648,6 +648,7 @@ class TasksConfig:
             comment_timestamp: The timestamp of the comment (unique identifier)
             new_content: The new content for the comment
             editor_username: The username of the person attempting to edit
+            previous: optional dict; receives the stored text before the edit under "content"
 
         Returns:
             tuple: (success: bool, message: str)
@@ -692,6 +693,9 @@ class TasksConfig:
             logger.debug("Editor username: " + str(editor_username))
             if comment['author'] != editor_username:
                 return False, "You can only edit your own comments"
+
+            if previous is not None:
+                previous['content'] = comment.get('content', '')
 
             # Update the comment content and add edited timestamp
             comments[comment_index]['content'] = new_content

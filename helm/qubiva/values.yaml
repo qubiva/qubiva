@@ -45,6 +45,13 @@ ingress:
   annotations: {}
   tls: []
 
+# -- The address people use to open Qubiva, e.g. https://qubiva.yourcompany.com
+# Used in email links, SSO (SAML) settings, cloud alert webhooks and the MCP setup
+# instructions. If empty and ingress is enabled, it is built from ingress.host
+# (https when ingress.tls is set). Set it when Qubiva is behind a load balancer or
+# proxy that the chart doesn't create.
+publicUrl: ""
+
 # -- Qubiva app resource limits
 resources:
   requests:
@@ -92,6 +99,12 @@ runnerPools:
 # -- Cloud Analyst (AI chat) LLM configuration
 # Set provider + model + baseUrl + llmApiKey to enable AI-powered cloud analysis.
 # Any OpenAI-compatible API endpoint is supported (OpenAI, Groq, Azure OpenAI, etc.)
+# -- MCP server at /mcp: lets AI apps and agents (any MCP client) use Qubiva's
+# tools with a user's API token and permissions. false turns it off for everyone;
+# org admins can also switch it off in Settings -> MCP Server.
+mcp:
+  enabled: true
+
 cloudAnalyst:
   llm:
     provider: ""

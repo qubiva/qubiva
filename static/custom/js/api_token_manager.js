@@ -36,7 +36,7 @@ document.addEventListener("DOMContentLoaded", () => {
         btn.disabled = true;
         btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Creating...';
 
-        const payload = { token_name: tokenName };
+        const payload = { token_name: tokenName, read_only: document.getElementById("token-read-only").checked };
         if (expiryType === "days") { payload.expiry_days  = expiryVal; }
         else                       { payload.expiry_hours = expiryVal; }
 
@@ -70,6 +70,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const modal = $("#apiTokenModal");
         document.getElementById("apiTokenModalLabel").textContent = "Token Created";
         document.getElementById("apiToken").value = token;
+        document.getElementById("btn-fill-mcp").onclick = () => {
+            if (window.Qubiva && Qubiva.fillMcpSnippets) Qubiva.fillMcpSnippets(token);
+        };
         document.getElementById("successContent").style.display = "block";
         document.getElementById("errorContent").style.display   = "none";
         modal.modal("show");
@@ -150,7 +153,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             el.innerHTML = `
                 <div>
-                    <strong>${escHtml(token.token_name)}</strong>${badge}
+                    <strong>${escHtml(token.token_name)}</strong>${badge}${token.read_only ? ' <span class="badge badge-info ml-1">Read-only</span>' : ''}
                     <br><small class="text-muted"><strong>Created:</strong> ${new Date(token.created_at + "Z").toLocaleString()}</small>
                     ${meta}
                 </div>

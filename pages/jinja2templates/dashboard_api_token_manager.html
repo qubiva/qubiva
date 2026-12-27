@@ -41,6 +41,15 @@
   </div>
 </div>
 
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-plug mr-2"></i>Connect an AI assistant (MCP)</h3>
+  </div>
+  <div class="card-body" id="mcp-connect">
+    <i class="fas fa-spinner fa-spin text-primary"></i>
+  </div>
+</div>
+
 <!-- ====================================================================
      MODALS
 ==================================================================== -->
@@ -70,6 +79,13 @@
                 </select>
               </div>
             </div>
+          </div>
+          <div class="form-group mb-0">
+            <div class="custom-control custom-checkbox">
+              <input type="checkbox" class="custom-control-input" id="token-read-only">
+              <label class="custom-control-label" for="token-read-only">Read-only</label>
+            </div>
+            <small class="form-text text-muted">Can view but never change or start anything. Recommended for AI tools (MCP clients).</small>
           </div>
         </form>
       </div>
@@ -131,6 +147,9 @@
         </div>
       </div>
       <div class="modal-footer">
+        <button type="button" class="btn btn-outline-primary" id="btn-fill-mcp" data-dismiss="modal">
+          <i class="fas fa-plug mr-1"></i> Fill into MCP setup
+        </button>
         <button type="button" class="btn btn-primary" data-dismiss="modal">Done</button>
       </div>
     </div>
@@ -141,5 +160,6 @@
 
 {% block manage_api_tokens_scripts %}
 {{ super() }}
-<script src="{{ static_content_url }}/static/custom/js/api_token_manager.js"></script>
+<script src="{{ static_content_url }}/static/custom/js/api_token_manager.js?v=3"></script>
+<script src="{{ static_content_url }}/static/custom/js/mcp.js?v=1"></script>
 {% endblock %}

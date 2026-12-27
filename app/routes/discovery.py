@@ -24,6 +24,7 @@ from app.deps import (
 )
 from app.models import Models
 from app.access import require_request_in_project
+from app.benchmark_results import aggregate_benchmark_results
 from app.auth_helpers import authenticate_http_user
 from app.auth.cloud_auth import MultiCloudAuthentication
 from app.decorators import permissions, track_request, schedulable_endpoint, validate_resource
@@ -117,6 +118,7 @@ async def get_cloud_query_runs(
                 "use_auto_benchmark": run.get("use_auto_benchmark", False),
                 "mod_type": run.get("mod_type"),
                 "benchmark_id": run.get("benchmark_id"),
+                "started_via": run.get("started_via"),  # e.g. "Cloud Analyst" / "MCP" for AI-started runs
             }
             formatted_runs.append(formatted_run)
 
@@ -1210,121 +1212,3 @@ async def get_benchmark_results(
             status_code=500,
             content={"error": f"Failed to process benchmark results: {str(e)}"}
         )
-
-
-def aggregate_benchmark_results(benchmark_data):
-    """
-    Parse benchmark JSON and extract actionable failed controls for remediation.
-    Returns only ALARM and ERROR status controls with resource details.
-    """
-    # Validate input
-    if not benchmark_data or not isinstance(benchmark_data, dict):
-        raise ValueError("Invalid benchmark data: expected a dictionary")
-
-    failed_controls = []
-    summary_stats = {
-        "alarm": 0,
-        "ok": 0,
-        "skip": 0,
-        "error": 0,
-        "info": 0
-    }
-
-    # Extract summary from root
-    if 'summary' in benchmark_data and 'status' in benchmark_data['summary']:
-        summary_stats = benchmark_data['summary']['status']
-
-    # Detect credential/connectivity failure: nothing ran, every control errored
-    total_ran = (summary_stats.get('alarm', 0) + summary_stats.get('ok', 0) +
-                 summary_stats.get('skip', 0) + summary_stats.get('info', 0))
-    if total_ran == 0 and summary_stats.get('error', 0) > 0:
-        return {
-            'credential_error': True,
-            'summary': {
-                'alarm': 0, 'ok': 0, 'skip': 0,
-                'error': summary_stats.get('error', 0),
-                'info': 0, 'total_applicable': 0, 'compliance_score': 0
-            },
-            'benchmark_title': benchmark_data.get('title', 'Compliance Benchmark'),
-            'failed_controls': [],
-            'total_failed_controls': 0
-        }
-
-    # Recursively extract controls from groups
-    def extract_controls(node, article_path=""):
-        if 'groups' in node and node['groups']:
-            for group in node.get('groups', []):
-                # Build article/section path
-                group_title = group.get('title', '')
-                new_path = f"{article_path} > {group_title}" if article_path else group_title
-                extract_controls(group, new_path)
-
-        if 'controls' in node and node['controls']:
-            for control in node.get('controls', []):
-                control_summary = control.get('summary', {})
-                alarm_count = control_summary.get('alarm', 0)
-                error_count = control_summary.get('error', 0)
-                ok_count = control_summary.get('ok', 0)
-                skip_count = control_summary.get('skip', 0)
-
-                # Extract service from tags
-                service = control.get('tags', {}).get('service', 'Unknown')
-
-                # Get affected resources (both failed and passed)
-                affected_resources = []
-                if control.get('results'):
-                    for result in control.get('results', []):
-                        if result.get('status') in ['alarm', 'error']:
-                            affected_resources.append({
-                                'resource': result.get('resource', 'N/A'),
-                                'reason': result.get('reason', 'No reason provided'),
-                                'status': result.get('status', 'unknown')
-                            })
-
-                # Determine overall status
-                if alarm_count > 0 or error_count > 0:
-                    status = 'alarm'
-                elif ok_count > 0:
-                    status = 'ok'
-                elif skip_count > 0:
-                    status = 'skip'
-                else:
-                    status = 'info'
-
-                failed_controls.append({
-                    'control_id': control.get('control_id', 'N/A'),
-                    'title': control.get('title', 'No title'),
-                    'description': control.get('description', ''),
-                    'service': service,
-                    'article': article_path if article_path else 'N/A',
-                    'severity': control.get('severity', ''),
-                    'alarm_count': alarm_count,
-                    'error_count': error_count,
-                    'ok_count': ok_count,
-                    'skip_count': skip_count,
-                    'total_failed': alarm_count + error_count,
-                    'status': status,
-                    'affected_resources': affected_resources
-                })
-
-    # Start extraction from root
-    extract_controls(benchmark_data)
-
-    # Calculate compliance score
-    total_applicable = summary_stats['alarm'] + summary_stats['ok'] + summary_stats['error']
-    compliance_score = round((summary_stats['ok'] / total_applicable * 100), 1) if total_applicable > 0 else 0
-
-    return {
-        'summary': {
-            'alarm': summary_stats['alarm'],
-            'ok': summary_stats['ok'],
-            'skip': summary_stats['skip'],
-            'error': summary_stats['error'],
-            'info': summary_stats.get('info', 0),
-            'total_applicable': total_applicable,
-            'compliance_score': compliance_score
-        },
-        'benchmark_title': benchmark_data.get('title', 'Compliance Benchmark'),
-        'failed_controls': failed_controls,
-        'total_failed_controls': len(failed_controls)
-    }

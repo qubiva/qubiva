@@ -1,9 +1,20 @@
 import bcrypt
+import hashlib
 import logging
+import secrets
 from datetime import datetime
 
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+# Token types that may sign a user in. None: tokens issued before tokens were
+# typed (sessions, SSO sessions and older API tokens), still valid until they expire.
+LOGIN_TOKEN_TYPES = (None, "session", "api")
 
 
 class UserAuthentication:
@@ -25,7 +36,7 @@ class UserAuthentication:
         return self.kms_manager.create_jwt(
             subject=username,
             expiry_hours=expiry_hours,
-            additional_claims={"renewal_count": renewal_count}
+            additional_claims={"renewal_count": renewal_count, "token_type": "session"}
         )
 
     def decode_access_token(self, token: str):
@@ -107,18 +118,41 @@ class UserAuthentication:
 
     # ========== MODIFIED METHOD #2: get_current_user ==========
     async def get_current_user(self, session_token: str):
-        username = self.decode_access_token(session_token)
-        if not username:
-            return None
+        user, _ = await self.authenticate_token(session_token)
+        return user
 
-        user = await self.db_manager.find_document("users", {"username": username})
+    async def authenticate_token(self, token: str):
+        """(user, claims) for a token that may sign a user in, else (None, None).
+
+        Password-reset, webhook and project tokens are refused here. API tokens
+        must still be listed on the user (revoking one takes effect at once).
+        """
+        claims = self.get_token_payload(token)
+        if not claims or not claims.get("sub"):
+            return None, None
+        token_type = claims.get("token_type")
+        if token_type not in LOGIN_TOKEN_TYPES:
+            return None, None
+
+        user = await self.db_manager.find_document("users", {"username": claims["sub"]})
+        if not user:
+            return None, None
 
         # CRITICAL: Check if user is deactivated
-        if user and not user.get("active", True):  # Default True for backwards compatibility
-            logger.warning(f"Blocked access by deactivated user: {username}")
-            return None
+        if not user.get("active", True):  # Default True for backwards compatibility
+            logger.warning(f"Blocked access by deactivated user: {claims['sub']}")
+            return None, None
 
-        return user
+        if token_type == "api":
+            current = {t.get("jti") for t in user.get("api_tokens", []) if t.get("jti")}
+            if claims.get("jti") not in current:
+                logger.info("Refused revoked API token for %s", claims["sub"])
+                return None, None
+        elif token_type is None and user.get("revoked_token_hashes"):
+            if _token_hash(token) in user["revoked_token_hashes"]:
+                logger.info("Refused revoked API token for %s", claims["sub"])
+                return None, None
+        return user, claims
     # ========== END MODIFIED METHOD #2 ==========
 
     async def search_users(self, query: str):
@@ -136,7 +170,8 @@ class UserAuthentication:
 
     # API Tokens
     async def create_api_token(
-        self, username: str, expiry: int, token_name: str = "General", expiry_type: str = "hours"):
+        self, username: str, expiry: int, token_name: str = "General", expiry_type: str = "hours",
+        read_only: bool = False):
         """
         Generate an API token and store it with metadata.
 
@@ -147,8 +182,13 @@ class UserAuthentication:
         # Convert expiry to hours if needed
         expiry_hours = expiry * 24 if expiry_type == "days" else expiry
 
-        # Generate the token
-        token = self.kms_manager.create_jwt(subject=username, expiry_hours=expiry_hours)
+        # Generate the token: typed and with an ID, so revoking it works at once,
+        # and optionally read-only (refused on any change; meant for AI tools).
+        jti = secrets.token_hex(12)
+        token = self.kms_manager.create_jwt(
+            subject=username, expiry_hours=expiry_hours,
+            additional_claims={"token_type": "api", "jti": jti, "read_only": bool(read_only)},
+        )
 
         # Fetch the user document
         user = await self.db_manager.find_document(self.user_collection_name, {"username": username})
@@ -173,6 +213,8 @@ class UserAuthentication:
                 "created_at": datetime.utcnow().isoformat(),
                 "token_name": token_name,
                 "expiry_hours": expiry_hours,
+                "jti": jti,
+                "read_only": bool(read_only),
             }
         )
 
@@ -208,9 +250,13 @@ class UserAuthentication:
 
         # Find and remove the token based on the token_name
         updated_tokens = []
+        revoked_hashes = list(user.get("revoked_token_hashes", []))
         for t in api_tokens:
             if t["token_name"] == token_name:
                 token_revoked = True
+                # Older tokens have no ID to check, so remember them as revoked.
+                if not t.get("jti") and t.get("token"):
+                    revoked_hashes.append(_token_hash(t["token"]))
             else:
                 updated_tokens.append(t)
 
@@ -218,11 +264,12 @@ class UserAuthentication:
         if not token_revoked:
             return False, "Token not found or already revoked"
 
-        # Update the user's document
+        # Update the user's document (older tokens expire within 90 days, so a
+        # short list of revoked ones is enough)
         update_result = await self.db_manager.update_document(
             self.user_collection_name,
             {"username": username},
-            {"api_tokens": updated_tokens},
+            {"api_tokens": updated_tokens, "revoked_token_hashes": revoked_hashes[-50:]},
         )
 
         # Check if the update was successful

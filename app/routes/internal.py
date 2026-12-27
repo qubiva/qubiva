@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app.deps import (
     ai_gateway_manager,
+    authenticator,
     db_manager,
     kms_manager,
     project_manager,
@@ -70,6 +71,12 @@ async def validate_token(body: ValidateTokenRequest, request: Request):
 
     token_type = payload.get("token_type")
     is_project_token = token_type == "project_token"
+
+    if not is_project_token:
+        # User tokens follow the sign-in rules: no password-reset links, no revoked API tokens.
+        signed_in, _ = await authenticator.authenticate_token(body.token)
+        if not signed_in:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
     # Step 2: Look up virtual key binding
     binding = await ai_gateway_manager.get_key_binding(body.virtual_key)

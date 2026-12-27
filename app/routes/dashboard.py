@@ -197,6 +197,19 @@ async def dashboard_manage_sso(
     )
 
 
+@router.get("/dashboard/mcp-server")
+@permissions(["org_admin"])
+async def dashboard_mcp_server(
+    request: Request,
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
+):
+    return templates.TemplateResponse(
+        "dashboard_mcp_server.html",
+        {"request": request, "user": user["username"], "permissions": user_permissions},
+    )
+
+
 @router.get("/dashboard/projects/{project_name}/edit")
 @validate_resource()
 @permissions(["project_edit"])

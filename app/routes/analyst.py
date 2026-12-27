@@ -225,6 +225,24 @@ async def get_analyst_session_status(
     return {"status": status_val, "error": error}
 
 
+@router.get("/api/v1/analyst/conversations/{conversation_id}/runs/{run_id}")
+async def get_analyst_run_status(
+    request: Request,
+    conversation_id: str,
+    run_id: str,
+    project_name: Optional[str] = None,
+    user: dict = Depends(authenticate_http_user),
+):
+    """Status of a run started from this conversation (polled by the chat's run card)."""
+    result = await chat_manager.get_run_status(
+        conversation_id=conversation_id, run_id=run_id, project_name=project_name,
+        user=user["username"], org_roles=user.get("org_roles") or [],
+    )
+    if result.get("error") == "Conversation not found":
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return result
+
+
 @router.post("/api/v1/analyst/conversations/{conversation_id}/restart")
 async def restart_analyst_session(
     request: Request,

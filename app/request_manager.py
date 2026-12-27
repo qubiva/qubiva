@@ -246,10 +246,14 @@ class RequestTracker:
                     )
                     return True, f"Request already in terminal state: {current_state}"
 
+            fields = {"state": new_state}
+            # Record when the run finished (first time it reaches a terminal state).
+            if new_state in self.TERMINAL_STATES and not (current and current.get("state") in self.TERMINAL_STATES):
+                fields["completed_on"] = datetime.now(timezone.utc).isoformat()
             await self.db_manager.update_document(
                 self.collection_name,
                 {"request_id": request_id},
-                {"state": new_state}
+                fields
             )
             await self.broadcast_update(request_id, {"state": new_state})
             logger.debug(f"Request state updated successfully for {request_id} as {new_state}")

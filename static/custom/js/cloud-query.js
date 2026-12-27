@@ -1013,11 +1013,14 @@ $(function () {
             }
 
             const truncatedId = run.request_id ? run.request_id.substring(0, 8) + '...' : 'N/A';
+            const startedVia = run.started_via
+                ? ` <span class="badge badge-light border" title="Started by an AI assistant for ${Qubiva.escapeHtml(run.requested_by || '')}"><i class="fas fa-robot mr-1"></i>via ${Qubiva.escapeHtml(run.started_via)}</span>`
+                : '';
 
             $runsList.append(`
                 <div class="run-item" data-request-id="${run.request_id}" data-request-type="${run.request_type}">
                     <div class="run-id" title="${run.request_id}">${truncatedId}</div>
-                    <div class="run-account-repo">${run.cloud_account || 'N/A'} • ${gitRepoDisplay || 'N/A'}</div>
+                    <div class="run-account-repo">${run.cloud_account || 'N/A'} • ${gitRepoDisplay || 'N/A'}${startedVia}</div>
                     <div class="run-status-container">
                         <div class="run-status ${statusClass}">${statusText}</div>
                     </div>
@@ -1077,7 +1080,8 @@ $(function () {
     function getStatusText(status) {
         const normalized = status.toLowerCase();
         if (normalized.includes('succeeded')) return 'Benchmark Succeeded';
-        if (normalized.includes('benchmark') && normalized.includes('failed')) return 'Benchmark Failed';
+        // "benchmark failed" is the normal ending when violations are found (not a broken run)
+        if (normalized.includes('benchmark') && normalized.includes('failed')) return 'Violations Found';
         if (normalized.includes('execution') && normalized.includes('failed')) return 'Execution Failed';
         if (normalized === 'completed') return 'Completed';
         if (normalized === 'failed') return 'Failed';

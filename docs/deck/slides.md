@@ -2,7 +2,7 @@
 marp: true
 theme: qubiva
 paginate: true
-footer: "qubiva.io"
+footer: "alcyreon.com/qubiva"
 ---
 
 <!-- _class: lead -->
@@ -32,6 +32,7 @@ You're stitching together a fragile patchwork:
 - **Resource inventory** — AWS Config, Steampipe, manual scripts
 - **Compliance** — Prowler, ScoutSuite, spreadsheets
 - **Policy enforcement** — OPA, Sentinel, custom glue code
+- **AI access** — every team wiring its own LLM keys and scripts
 - **Task tracking** — Jira, Asana, yet another tool
 
 Each tool brings its own credentials, RBAC, billing, and learning curve.
@@ -42,13 +43,13 @@ Each tool brings its own credentials, RBAC, billing, and learning curve.
 
 ## The Real Cost
 
-> **Wasted spend** — *30% of cloud budgets* go to waste due to poor visibility *(Gartner)*
+> **Wasted spend** — resources nobody can see are resources nobody turns off
 
-> **Compliance risk** — The average cost of a compliance violation is *$14.8M* *(Ponemon)*
+> **Compliance risk** — evidence scattered across tools is evidence you can't produce in an audit
 
-> **Lost productivity** — Platform teams spend *40%+ of their week* context-switching between tools
+> **Lost productivity** — engineers switching consoles instead of shipping
 
-> **Hiring drag** — Every new tool means more onboarding, training, and maintenance
+> **Ungoverned AI** — assistants and scripts reaching cloud data with no permissions or audit trail
 
 The more tools you add, the more fragile the stack becomes.
 
@@ -64,17 +65,19 @@ The more tools you add, the more fragile the stack becomes.
 
 ## Everything Your Cloud Team Needs
 
-> **IaC Execution** — Run OpenTofu/Terraform plans with state management and real-time logs
+> **IaC Execution** — OpenTofu/Terraform plans and applies, state, real-time logs, approvals
 
-> **Cloud Discovery** — Query live resources across all accounts using SQL
+> **Cloud Discovery** — Inventory and live SQL queries across every account
 
-> **Compliance** — CIS, SOC 2, HIPAA, PCI DSS, NIST 800-53, and hundreds more benchmarks
+> **Compliance** — 89 prebuilt benchmarks: CIS, SOC 2, HIPAA, PCI DSS, NIST 800-53, FedRAMP and more
 
-> **Policy Enforcement** — OPA/Conftest policy checks before anything deploys
+> **Policy Enforcement** — OPA/Conftest checks before anything deploys
 
-> **Cloud Analyst** — Ask questions about your infrastructure in plain English (AI-powered)
+> **Cloud Analyst + MCP** — Ask about your cloud in plain English, in Qubiva or from your own AI assistant
 
-> **Task Management** — Sprints, priorities, assignments, comments, linked tasks
+> **AI Governance** — One LLM gateway: virtual keys, budgets, rate limits, spend tracking
+
+> **Workflows** — Tasks, sprints, comments with @mentions, alerts, schedules
 
 One set of credentials. One RBAC model. One audit trail.
 
@@ -84,14 +87,30 @@ One set of credentials. One RBAC model. One audit trail.
 
 Ask anything about your cloud in plain English:
 
-> *"Which EC2 instances in us-east-1 are running without encryption?"*
+> *"Which S3 buckets are public right now?"*
 
-> *"Show me all Azure VMs that haven't been patched in 30 days."*
+> *"What does our GCP project cost by service, and is it going up?"*
 
-> *"What's our monthly GCP spend by project?"*
+> *"Which CIS controls fail in prod — and on which resources?"*
 
-**Bring your own LLM** — OpenAI, Groq, Azure OpenAI, Gemini, and more.
-Your data never leaves your cluster. No AI vendor lock-in.
+> *"Run the CIS benchmark on staging and tell me when it's done."*
+
+Answers come from real cloud data. Runs it starts show **live status and a link**.
+**Bring your own LLM** — OpenAI, Azure OpenAI, Groq, Gemini, and more.
+
+---
+
+## Use Qubiva from Any AI Assistant (MCP)
+
+Qubiva has a built-in **MCP server**. Any AI app or agent that supports MCP —
+IDEs, desktop assistants, coding agents, your own agents — can use it.
+
+- **Your permissions, nothing more** — each person connects with their own API token
+- **Read-only tokens** — read everything you can, start nothing
+- **Nothing is ever applied or destroyed** — plans are approved by a person in Qubiva
+- **Every call audit-logged** — who, which tool, which AI client
+- **Self-hosted** — your cloud data is read inside your cluster
+- **One switch** for org admins to turn it off
 
 ---
 
@@ -100,7 +119,7 @@ Your data never leaves your cluster. No AI vendor lock-in.
 Every capability works identically across all three clouds:
 
 - **IaC Execution** — Plan, apply, and destroy across any provider
-- **Resource Discovery** — SQL queries against live resources, any account
+- **Resource Discovery** — Inventory and SQL queries, any account
 - **Compliance** — Industry benchmarks for every cloud, same workflow
 - **AI Querying** — Natural language across your entire fleet
 - **Credential Management** — One vault, all clouds
@@ -112,22 +131,26 @@ No more switching consoles. No more stitching outputs.
 ## Architecture — Built for Kubernetes
 
 ```
-┌──────────────────────────────────────────────┐
-│               Qubiva App                     │
-│   FastAPI + Jinja2  │  MongoDB (replica set)  │
-│   K8s-native        │  Artifacts on PVC       │
-└─────────┬───────────┴──────────┬─────────────┘
-          │                      │
-     ┌────▼─────┐         ┌─────▼──────┐
-     │ IaC      │         │ Discovery  │
-     │ Runner   │         │ Runner     │
-     │ (K8s     │         │ (K8s       │
-     │  Jobs)   │         │  Jobs)     │
-     └──────────┘         └────────────┘
+   Browser  |  REST API  |  AI assistants (MCP)
+                        |
+                        v
++------------------------------------------------+
+|                   Qubiva App                   |
+|    FastAPI, RBAC, audit log, /mcp endpoint     |
+|    MongoDB (replica set), artifacts on PVC     |
++------------------------------------------------+
+        |                |                |
+        v                v                v
++--------------+ +--------------+ +--------------+
+| IaC and      | | Query engine | | AI Gateway   |
+| discovery    | | pods         | | LLM keys,    |
+| runners      | | (live SQL)   | | budgets      |
+| (K8s Jobs)   | |              | |              |
++--------------+ +--------------+ +--------------+
 ```
 
 Runners are **isolated K8s Jobs** — no shared state, no blast radius.
-Scales horizontally. Runs on any Kubernetes cluster.
+Runs on any Kubernetes cluster.
 
 ---
 
@@ -137,9 +160,10 @@ Scales horizontally. Runs on any Kubernetes cluster.
 
 - **SAML 2.0 SSO** — Azure AD, Okta, any identity provider
 - **RBAC** — Organization and project-level roles with granular permissions
-- **Audit Trail** — Every action logged, queryable, exportable
+- **Audit Trail** — Every action logged, including every AI tool call
+- **API Tokens** — Revocable, with a read-only option
 - **Scheduled Automation** — Cron-based discovery, compliance, and IaC runs
-- **Email Alerts** — Notifications on cloud resource changes
+- **Alerts** — Cloud alerts and email notifications
 - **GitHub Integration** — Connect IaC repos via GitHub App
 
 Security isn't an upgrade. **It's included from day one.**
@@ -149,7 +173,7 @@ Security isn't an upgrade. **It's included from day one.**
 ## Open Source, On Your Terms
 
 - **Self-hosted** — your Kubernetes cluster, your VPC, your rules
-- **No vendor lock-in** — OpenTofu by default, Terraform optional
+- **No vendor lock-in** — OpenTofu by default, Terraform optional; bring your own LLM
 - **No usage metering** — no per-user, per-run, or per-resource pricing
 - **AGPL-3.0 licensed** — free to use, forever
 
@@ -160,17 +184,17 @@ Security isn't an upgrade. **It's included from day one.**
 
 ## Business Model
 
-### Community Edition — Free, forever
+### Qubiva — Free, forever
 
-> The **full platform** — IaC, Discovery, Compliance, Policy, AI Chat, Tasks
+> The **full platform** — IaC, Discovery, Compliance, Policy, Cloud Analyst, MCP, AI Governance, Tasks
 > Unlimited users, projects, and cloud accounts
 > Self-hosted on any K8s cluster — AGPL-3.0 licensed
 
-### Enterprise — Paid add-ons
+### Alcyreon — Services around it
 
-> **Cloud AI Governance** — AI-driven policy recommendations and cost optimization
-> **Priority support** with SLA
-> **Custom integrations** and dedicated onboarding
+> **Deployment and configuration** — production install, SSO, cloud accounts
+> **Compliance and Rego policy work** — your frameworks, your policies
+> **Ongoing support** — as your infrastructure and requirements change
 
 **Free is not a trial.** The community edition is the real product.
 
@@ -198,9 +222,9 @@ Open **http://localhost** — login: `admin@qubiva.local` / `Demo@2026`
 
 # Let's Talk
 
-## vpgvijay@yahoo.com
+## vijay@alcyreon.com · vpgvijay@yahoo.com
 
-GitHub: [github.com/qubiva/qubiva](https://github.com/qubiva/qubiva)
+GitHub: [github.com/qubiva/qubiva](https://github.com/qubiva/qubiva) · Web: [alcyreon.com/qubiva](https://alcyreon.com/qubiva/)
 
-Evaluating for your team or exploring an investment —
+Built by **Alcyreon OÜ**. Evaluating for your team or exploring an investment —
 we'd love to hear from you.

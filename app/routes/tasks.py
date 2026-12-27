@@ -335,39 +335,27 @@ async def edit_comment(
     user = await authenticator.get_current_user(session_token)
     username = user.get("username")
 
+    previous = {}
     success, result = await tasks_config.edit_comment(
-        project_name, task_id, comment_update.comment_timestamp, comment_update.content, username
+        project_name, task_id, comment_update.comment_timestamp, comment_update.content, username,
+        previous=previous,
     )
 
     if not success:
         raise HTTPException(status_code=400, detail=result)
 
-    # Extract mentions from new and original content to find NEW mentions
-    if comment_update.original_content:
-        from app.tasks import extract_mentions
-
-        new_mentions = set(extract_mentions(comment_update.content))
-        old_mentions = set(extract_mentions(comment_update.original_content))
-
-        # Only notify users who are NEWLY mentioned (not in original comment)
-        newly_mentioned_users = list(new_mentions - old_mentions)
-
-        if newly_mentioned_users:
-            logger.info(f"Sending notifications for newly mentioned users in edited comment: {newly_mentioned_users}")
-            # Send notifications for new mentions only
-            background_tasks.add_task(
-                send_mention_notifications,
-                project_name, task_id, username, comment_update.content, newly_mentioned_users
-            )
-    else:
-        # If original_content not provided, send notifications to all mentions (backward compatibility)
-        from app.tasks import extract_mentions
-        mentioned_users = extract_mentions(comment_update.content)
-        if mentioned_users:
-            background_tasks.add_task(
-                send_mention_notifications,
-                project_name, task_id, username, comment_update.content, mentioned_users
-            )
+    # Only notify users who are NEWLY mentioned. Compare with the stored text
+    # (not what the caller sends) so re-saving never re-sends emails.
+    from app.tasks import extract_mentions
+    new_mentions = set(extract_mentions(comment_update.content))
+    old_mentions = set(extract_mentions(previous.get("content", "")))
+    newly_mentioned_users = list(new_mentions - old_mentions)
+    if newly_mentioned_users:
+        logger.info(f"Sending notifications for newly mentioned users in edited comment: {newly_mentioned_users}")
+        background_tasks.add_task(
+            send_mention_notifications,
+            project_name, task_id, username, comment_update.content, newly_mentioned_users
+        )
 
     return {"message": result}
 

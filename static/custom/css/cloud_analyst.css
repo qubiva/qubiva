@@ -414,6 +414,74 @@
     margin-top: 6px;
 }
 
+/* ── Run Cards (runs the assistant started) ────────── */
+
+.run-card {
+    border: 1px solid #b8daff;
+    border-left: 4px solid #007bff;
+    background: #f4f9ff;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 4px 0 8px;
+    max-width: 85%;
+    font-size: 0.85rem;
+}
+
+.run-card-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    color: #004085;
+}
+
+.run-card-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.run-badge {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 10px;
+}
+
+.run-badge-queued { background: #e2e3e5; color: #383d41; }
+.run-badge-running { background: #fff3cd; color: #856404; }
+.run-badge-waiting { background: #ffe8cc; color: #8a4b08; }
+.run-badge-done { background: #d4edda; color: #155724; }
+.run-badge-failed { background: #f8d7da; color: #721c24; }
+
+.run-badge-running::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: run-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes run-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
+}
+
+.run-card-detail {
+    margin-top: 4px;
+    color: #555;
+}
+
+.run-card-result:not(:empty) {
+    margin-top: 6px;
+    color: #333;
+}
+
 /* ── Input Area ─────────────────────────────────────── */
 
 .chat-input-area {
