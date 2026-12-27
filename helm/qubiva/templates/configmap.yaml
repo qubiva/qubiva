@@ -28,6 +28,7 @@ data:
         },
         "session": {
           "pool_size": 1,
+          "startup_timeout_seconds": 300,
           "idle_timeout_seconds": 900,
           "query_timeout_seconds": 120,
           "max_result_rows": 500
@@ -80,7 +81,6 @@ data:
   RUNNER_SERVICE_ACCOUNT: {{ .Values.runnerServiceAccount.name | quote }}
   LOG_LEVEL: {{ .Values.env.LOG_LEVEL | quote }}
   QUBIVA_API_ENDPOINT: "http://{{ include "qubiva.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local"
-  INTERNAL_CIDR: {{ .Values.env.INTERNAL_CIDR | quote }}
   TF_BACKEND_TYPE: {{ .Values.env.TF_BACKEND_TYPE | quote }}
   MASTER_ADMIN_USER: {{ .Values.env.MASTER_ADMIN_USER | quote }}
   JOB_TTL_SECONDS_AFTER_FINISHED: {{ .Values.env.JOB_TTL_SECONDS_AFTER_FINISHED | quote }}

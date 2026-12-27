@@ -40,13 +40,6 @@ Qubiva {{ .Chart.AppVersion }} deployed successfully.
      Override with --set env.MASTER_ADMIN_USER=you@yourcompany.com
 
 {{- end }}
-{{- if eq .Values.env.INTERNAL_CIDR "10.0.0.0/8" }}
-  ℹ  INTERNAL_CIDR is 10.0.0.0/8 (default). If your pod CIDR is outside
-     this range, runner jobs will fail to call back. Check with:
-       kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'
-     Override with --set env.INTERNAL_CIDR=<your-pod-cidr>
-
-{{- end }}
 {{- if .Values.mongodb.enabled }}
   ℹ  Bundled MongoDB is enabled (single-node, not suitable for HA production).
      For production, set mongodb.enabled=false and supply secrets.databaseUrl

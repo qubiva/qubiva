@@ -57,6 +57,25 @@ def test_azure_accounts_also_get_an_entra_id_connection():
     assert "subscription_id" not in spc
 
 
+def test_gcp_connections_get_the_service_account_key_and_project():
+    # GCP auth hands the key over base64-encoded (as for discovery runs). Without
+    # it the plugin falls back to the gcloud CLI, which the image doesn't have.
+    import base64
+    import json
+    key = {"type": "service_account", "project_id": "proj-from-key",
+           "private_key": "-----BEGIN PRIVATE KEY-----\nabc ${not_a_var} %{x}\n-----END PRIVATE KEY-----\n"}
+    env = {"GOOGLE_APPLICATION_CREDENTIALS_B64": base64.b64encode(json.dumps(key).encode()).decode(),
+           "CLOUD_ACCOUNT_ID": "my-gcp-project"}
+    m = manager({"gcp": "1.16.0"})
+    spc = m._build_single_connection_spc("gcp", "gcp_my_gcp_project", env)
+    assert "credentials = <<-EOF" in spc and '"service_account"' in spc
+    assert "$${not_a_var}" in spc and "%%{x}" in spc  # literal, not HCL interpolation
+    assert 'project = "my-gcp-project"' in spc
+
+    env.pop("CLOUD_ACCOUNT_ID")
+    assert 'project = "proj-from-key"' in m._build_single_connection_spc("gcp", "gcp_x", env)
+
+
 def test_unpinned_plugin_keeps_the_plain_name():
     m = manager({})
     assert m._plugin_ref("gcp") == "gcp"
