@@ -5,9 +5,9 @@ Provides FastAPI dependency functions for authenticating HTTP requests,
 WebSocket connections, and webhook callbacks.
 """
 
+import hmac
 import os
 import logging
-import ipaddress
 from urllib.parse import quote
 
 from fastapi import Cookie, HTTPException, Query, Request, WebSocket, status
@@ -17,28 +17,26 @@ from app.deps import authenticator
 logger = logging.getLogger("uvicorn.error")
 
 
+def has_internal_api_key(headers) -> bool:
+    """True only if the request carries the shared internal API key.
+
+    This is the only way to be treated as an internal service. Network
+    addresses and Host/X-Forwarded-* headers are never trusted for this:
+    callers control those headers, and any pod in the cluster (including
+    ones running user Terraform or SQL) shares the pod network.
+    """
+    expected = os.getenv("INTERNAL_API_KEY") or ""
+    supplied = headers.get("X-Internal-Api-Key") or ""
+    return bool(expected) and bool(supplied) and hmac.compare_digest(supplied, expected)
+
+
 async def authenticate_http_user(
     request: Request, session_token: str = Cookie(None, include_in_schema=False)
 ):
-    # Check for internal service requests from runner Jobs via shared secret
-    internal_api_key = os.getenv("INTERNAL_API_KEY")
-    request_api_key = request.headers.get("X-Internal-Api-Key")
-    if internal_api_key and request_api_key and request_api_key == internal_api_key:
+    # Internal services (runner Jobs, scheduler, AI gateway) send the shared key.
+    if has_internal_api_key(request.headers):
         logger.debug("Internal service request authenticated via API key")
         return {"username": "internal_service", "projects": [], "org_roles": []}
-
-    # Fallback: check pod/cluster CIDR for internal requests (K8s pod network)
-    internal_cidr = os.getenv("INTERNAL_CIDR", os.getenv("VPC_CIDR"))
-    if internal_cidr:
-        forwarded_for = request.headers.get("x-forwarded-for")
-        client_ip = forwarded_for.split(",")[0] if forwarded_for else request.client.host
-        if client_ip:
-            try:
-                if ipaddress.ip_address(client_ip) in ipaddress.ip_network(internal_cidr):
-                    logger.debug(f"Internal request detected from {client_ip}")
-                    return {"username": "internal_service", "projects": [], "org_roles": []}
-            except ValueError:
-                pass
 
     # Check for Bearer token in Authorization header first
     authorization = request.headers.get("Authorization")
@@ -180,20 +178,9 @@ async def authenticate_webhook(
 
 
 async def authenticate_websocket_user(websocket: WebSocket):
-    internal_service_discovery_host = os.getenv(
-        "QUBIVA_API_ENDPOINT", ""
-    )  # Default to an empty string
-    request_host = websocket.headers.get("Host") or websocket.headers.get(
-        "X-Forwarded-Host", ""
-    )
-
-    if (
-        internal_service_discovery_host
-        and request_host
-        and internal_service_discovery_host in request_host
-    ):
-        # Skip authentication for internal calls only when both conditions are met
-        logger.debug("Internal WebSocket request detected, skipping authentication.")
+    # Internal callers must present the shared key (the Host header is caller-controlled).
+    if has_internal_api_key(websocket.headers):
+        logger.debug("Internal WebSocket request authenticated via API key")
         return {
             "username": "internal_service",
             "projects": [],  # No project-specific restrictions for internal service calls

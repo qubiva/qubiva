@@ -5,8 +5,11 @@ Pods are created on conversation start and destroyed on close or idle timeout.
 Queries are executed via asyncpg connecting to the query engine's PostgreSQL wire protocol.
 """
 import asyncio
+import base64
+import json
 import logging
 import os
+import re
 import secrets
 import time
 import uuid
@@ -19,6 +22,25 @@ from kubernetes import client as k8s_client, config as k8s_config
 from app.auth.cloud_auth import MultiCloudAuthentication
 
 logger = logging.getLogger('uvicorn.error')
+
+_SQL_COMMENTS = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def prepare_read_query(sql: str):
+    """Return (clean_sql, None) for a single read query, or (None, error).
+
+    Queries come from an AI model (Cloud Analyst, MCP), so only one SELECT or
+    WITH statement is accepted. It then runs in a read-only transaction, which
+    is the real guard; this check just gives a clear message early.
+    """
+    if not isinstance(sql, str) or not sql.strip():
+        return None, "Empty query"
+    clean = _SQL_COMMENTS.sub(" ", sql).strip().rstrip(";").strip()
+    if not re.match(r"(?is)^(select|with)\b", clean):
+        return None, "Only read queries are allowed (a single SELECT or WITH statement)."
+    if ";" in clean:
+        return None, "Only one statement is allowed per query."
+    return clean, None
 
 
 @dataclass
@@ -228,8 +250,18 @@ class QuerySessionManager:
         except Exception as e:
             logger.error("Failed to create pool pod %s: %s", pod_name, e)
 
-    async def _wait_for_pool_pod_ready(self, pod_name: str, timeout: int = 180):
+    def _startup_timeout(self) -> int:
+        """Seconds a query pod may take to start. The runner downloads the query
+        engine and plugins at start-up, which takes about two minutes on a cold
+        node, so the limit must allow well beyond that."""
+        try:
+            return max(60, int(self._get_session_config().get("startup_timeout_seconds", 300)))
+        except (TypeError, ValueError):
+            return 300
+
+    async def _wait_for_pool_pod_ready(self, pod_name: str, timeout: Optional[int] = None):
         """Wait for a pool pod to become ready."""
+        timeout = timeout or self._startup_timeout()
         session = self._pool.get(pod_name)
         if not session:
             return
@@ -368,8 +400,8 @@ class QuerySessionManager:
         if pool_size <= 0:
             return
 
-        # Remove pool pods that are stuck in starting state too long (>3min)
-        stale_threshold = time.time() - 180
+        # Remove pool pods that are stuck starting beyond the start-up limit
+        stale_threshold = time.time() - self._startup_timeout()
         for pod_name, session in list(self._pool.items()):
             if session.status == "starting" and session.created_at < stale_threshold:
                 logger.warning("Removing stale pool pod: %s", pod_name)
@@ -613,11 +645,25 @@ class QuerySessionManager:
             # Every region enabled in the account, like discovery and compliance scans
             lines.append('  regions = ["*"]')
         elif platform == "gcp":
-            # Write credentials JSON to a file, reference it
+            # GCP auth hands the service account key over base64-encoded
+            # (GOOGLE_APPLICATION_CREDENTIALS_B64, the same as discovery runs).
             creds_json = env_vars.get("GOOGLE_APPLICATION_CREDENTIALS_CONTENT", "")
+            if not creds_json and env_vars.get("GOOGLE_APPLICATION_CREDENTIALS_B64"):
+                try:
+                    creds_json = base64.b64decode(env_vars["GOOGLE_APPLICATION_CREDENTIALS_B64"]).decode("utf-8")
+                except (ValueError, UnicodeDecodeError):
+                    creds_json = ""
             if creds_json:
-                lines.append(f'  credentials = <<-EOF\n{creds_json}\nEOF')
-            project = env_vars.get("GCP_PROJECT", env_vars.get("CLOUDSDK_CORE_PROJECT", ""))
+                # HCL heredocs interpolate ${...} and %{...}; keep the key text literal.
+                safe = creds_json.replace("${", "$${").replace("%{", "%%{")
+                lines.append(f'  credentials = <<-EOF\n{safe}\nEOF')
+            project = (env_vars.get("GCP_PROJECT") or env_vars.get("CLOUDSDK_CORE_PROJECT")
+                       or env_vars.get("CLOUD_ACCOUNT_ID") or "")
+            if not project and creds_json:
+                try:
+                    project = json.loads(creds_json).get("project_id", "")
+                except ValueError:
+                    project = ""
             if project:
                 lines.append(f'  project = "{project}"')
         elif platform == "azure":
@@ -1006,9 +1052,10 @@ while true; do sleep 60; done
 """.strip()
 
     async def _wait_for_pod_ready(
-        self, conversation_id: str, pod_name: str, timeout: int = 120
+        self, conversation_id: str, pod_name: str, timeout: Optional[int] = None
     ):
         """Wait for the session pod to become ready."""
+        timeout = timeout or self._startup_timeout()
         session = self._sessions.get(conversation_id)
         if not session:
             return
@@ -1103,14 +1150,22 @@ while true; do sleep 60; done
 
         session.last_activity = time.time()
 
+        clean_sql, problem = prepare_read_query(sql)
+        if problem:
+            return QueryResult(columns=[], rows=[], row_count=0, error=problem)
+
         try:
             conn = await self._get_connection(conversation_id)
 
-            # Execute with timeout
-            rows = await asyncio.wait_for(
-                conn.fetch(sql),
-                timeout=timeout,
-            )
+            async def _fetch():
+                # Read-only transaction: no writes even if the check above is
+                # bypassed. A cursor fetches at most max_rows + 1 rows, so a
+                # huge result never has to fit in memory.
+                async with conn.transaction(readonly=True):
+                    cursor = await conn.cursor(clean_sql)
+                    return await cursor.fetch(max_rows + 1)
+
+            rows = await asyncio.wait_for(_fetch(), timeout=timeout)
 
             if not rows:
                 return QueryResult(columns=[], rows=[], row_count=0)
@@ -1128,7 +1183,7 @@ while true; do sleep 60; done
             return QueryResult(
                 columns=columns,
                 rows=result_rows,
-                row_count=len(rows),
+                row_count=len(result_rows),  # rows returned; truncated=True means there were more
                 truncated=truncated,
             )
 

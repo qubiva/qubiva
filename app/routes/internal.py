@@ -4,9 +4,7 @@ Internal routes for Qubiva.
 Endpoints called by Terraform/Discovery runner Jobs and the AI gateway auth hook via HTTP.
 """
 
-import ipaddress
 import logging
-import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
@@ -20,7 +18,7 @@ from app.deps import (
     get_request_tracker,
 )
 from app.models import Models
-from app.auth_helpers import authenticate_http_user
+from app.auth_helpers import authenticate_http_user, has_internal_api_key
 from app.request_manager import RequestTracker
 from app.app_config_manager import ConfigManager
 
@@ -34,22 +32,8 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 
 def _is_internal_caller(request: Request) -> bool:
-    """Return True if the request originates from within the cluster."""
-    internal_api_key = os.getenv("INTERNAL_API_KEY")
-    if internal_api_key and request.headers.get("X-Internal-Api-Key") == internal_api_key:
-        return True
-    internal_cidr = os.getenv("INTERNAL_CIDR", os.getenv("VPC_CIDR", ""))
-    if internal_cidr:
-        forwarded_for = request.headers.get("x-forwarded-for")
-        client_ip = forwarded_for.split(",")[0].strip() if forwarded_for else (
-            request.client.host if request.client else ""
-        )
-        try:
-            if client_ip and ipaddress.ip_address(client_ip) in ipaddress.ip_network(internal_cidr):
-                return True
-        except ValueError:
-            pass
-    return False
+    """Return True only for callers holding the shared internal API key."""
+    return has_internal_api_key(request.headers)
 
 
 # ---------------------------------------------------------------------------

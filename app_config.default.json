@@ -156,7 +156,8 @@
       "max_history_messages": 50,
       "max_stored_messages": 200,
       "max_concurrent_chats": 3,
-      "pool_size": 1
+      "pool_size": 1,
+      "startup_timeout_seconds": 300
     },
     "conversation_retention": {
       "max_age_days": 30,

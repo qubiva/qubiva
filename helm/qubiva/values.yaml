@@ -102,12 +102,8 @@ cloudAnalyst:
 # -- Application environment variables (non-sensitive)
 env:
   LOG_LEVEL: INFO
-  # CIDR range trusted for internal runner → app callbacks.
-  # Must cover your cluster's pod CIDR. Most clusters (EKS, GKE, AKS defaults)
-  # use 10.x addresses and work with this default. If your pod CIDR is in
-  # 172.16.0.0/12 or 192.168.0.0/16, change this or runs will silently hang.
-  # Check with: kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'
-  INTERNAL_CIDR: "10.0.0.0/8"
+  # Runner → app callbacks authenticate with the generated INTERNAL_API_KEY
+  # secret; no network range is trusted, so no pod CIDR setting is needed.
   TF_BACKEND_TYPE: kubernetes
   # Email address for the bootstrap admin account created on first startup.
   # Override this — the default placeholder works but you won't receive
