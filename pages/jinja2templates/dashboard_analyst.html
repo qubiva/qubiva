@@ -157,7 +157,7 @@
 {% block analyst_scripts %}
 {{ super() }}
 <!-- marked.js for markdown rendering -->
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="{{ static_content_url }}/static/plugins/marked-15/marked.min.js"></script>
 <script src="{{ static_content_url }}/static/custom/js/cloud_analyst.js?v=67"></script>
 <script>
 $(document).ready(function() {
