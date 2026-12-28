@@ -1,9 +1,50 @@
 $(document).ready(function () {
     const logContainer = document.getElementById('output');
     const ansi_up = new AnsiUp();
-    const logMessages = [];
-    const maxVisibleLogs = 1000;
+    // Every log line received, for "Download logs" (the full log, never trimmed).
+    let logMessages = [];
     let autoScrollEnabled = true;
+
+    // Lines are queued and drawn once per animation frame in one batch, so a
+    // finished run's stored log (thousands of lines at once) appears almost
+    // instantly and a busy live run stays smooth, instead of one redraw and
+    // scroll per line.
+    let pending = [];
+    let flushScheduled = false;
+    let loadingEl = null;
+
+    function showLoading() {
+        if (loadingEl) return;
+        loadingEl = document.createElement('div');
+        loadingEl.className = 'log-info log-loading';
+        loadingEl.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Loading logs…';
+        logContainer.appendChild(loadingEl);
+    }
+
+    function flush() {
+        flushScheduled = false;
+        if (!pending.length) return;
+        if (loadingEl) { loadingEl.remove(); loadingEl = null; }
+        const fragment = document.createDocumentFragment();
+        for (const [text, cls] of pending) {
+            const line = document.createElement('div');
+            line.innerHTML = ansi_up.ansi_to_html(text);
+            line.classList.add(cls);
+            fragment.appendChild(line);
+        }
+        pending = [];
+        logContainer.appendChild(fragment);
+        if (autoScrollEnabled) {
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+    }
+
+    function clearLogs() {
+        pending = [];
+        logMessages = [];
+        logContainer.innerHTML = '';
+        autoScrollEnabled = true;
+    }
 
     const projectName = Qubiva.url.projectName();
     const workspaceName = Qubiva.url.workspaceName(); // null for non-workspace log pages
@@ -19,18 +60,20 @@ $(document).ready(function () {
 
         socket.onopen = function () {
             reconnectAttempts = 0;
-            appendLog("Connected to log stream.", "log-info");
+            showLoading();
         };
 
         socket.onmessage = function (event) {
-            const log = event.data;
-            logMessages.push(log);
-
-            if (logMessages.length > 10000) {
-                logMessages.shift();
+            // One message may carry many lines (stored logs are sent in chunks).
+            for (const log of event.data.split('\n')) {
+                if (!log) continue;
+                if (log.startsWith('Qubiva: >')) {
+                    appendLog(log, 'log-info');
+                } else {
+                    logMessages.push(log);
+                    appendLog(log);
+                }
             }
-
-            appendLog(log);
         };
 
         socket.onerror = function () {
@@ -44,7 +87,7 @@ $(document).ready(function () {
             } else if (reconnectAttempts < maxReconnectAttempts) {
                 reconnectAttempts++;
                 appendLog(`Connection lost. Reconnecting (${reconnectAttempts}/${maxReconnectAttempts})...`, "log-warning");
-                setTimeout(connectWebSocket, 2000 * reconnectAttempts);
+                setTimeout(function () { activeSocket = connectWebSocket(); }, 2000 * reconnectAttempts);
             } else {
                 appendLog("Unable to connect to log stream. The task may still be starting. Try refreshing the page.", "log-warning");
             }
@@ -101,14 +144,17 @@ $(document).ready(function () {
                     $('#stop-execution').removeClass('d-none');
                     $('#cancel-queued').addClass('d-none');
                     $('#plan-approval-panel').addClass('d-none');
-                    // If we previously saw "planned" and now see "in progress", reconnect WS
+                    // If we previously saw "planned" and now see "in progress", reconnect WS.
+                    // The server replays the plan phase before the live apply, so start
+                    // from an empty view — otherwise the plan logs would appear twice.
                     if (wasPlanned && (state === 'in progress' || state === 'queued')) {
                         wasPlanned = false;
-                        appendLog('--- Apply phase started. Reconnecting to log stream... ---', 'log-info');
                         reconnectAttempts = 0;
                         if (activeSocket) {
+                            activeSocket.onclose = null; // replaced on purpose: no "connection lost"
                             try { activeSocket.close(); } catch(e) {}
                         }
+                        clearLogs();
                         activeSocket = connectWebSocket();
                     }
                 }
@@ -231,17 +277,10 @@ $(document).ready(function () {
     }
 
     function appendLog(log, logClass = "log-line") {
-        const logLine = document.createElement("div");
-        logLine.innerHTML = ansi_up.ansi_to_html(log);
-        logLine.classList.add(logClass);
-        logContainer.appendChild(logLine);
-
-        if (logContainer.childNodes.length > maxVisibleLogs) {
-            logContainer.firstChild.style.display = 'none';
-        }
-
-        if (autoScrollEnabled) {
-            logContainer.scrollTop = logContainer.scrollHeight;
+        pending.push([log, logClass]);
+        if (!flushScheduled) {
+            flushScheduled = true;
+            requestAnimationFrame(flush);
         }
     }
 

@@ -258,7 +258,8 @@ async def stop_request_execution(
                 if isinstance(log_text, bytes):
                     log_text = log_text.decode("utf-8", errors="replace")
 
-                # Push to Loki for long-term storage.
+                # Push to Loki for long-term storage. A run with plan_logs is in its
+                # apply phase (two-phase run), so these lines are the apply part.
                 pushed_to_loki = False
                 if log_persistence:
                     pushed_to_loki = await log_persistence.push_logs(
@@ -266,6 +267,7 @@ async def stop_request_execution(
                         job_type="iac",
                         project_name=project_name,
                         log_text=log_text,
+                        phase="apply" if request_details.get("plan_logs") else None,
                     )
 
                 # Always write to MongoDB partial_logs for immediate availability.

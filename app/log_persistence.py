@@ -95,8 +95,13 @@ class LogPersistenceService:
         return REQUEST_TYPE_TO_JOB_TYPE.get(request_type, 'default')
 
     async def push_logs(self, request_id: str, job_type: str, project_name: str,
-                        log_text: str, timestamp_ns: Optional[int] = None) -> bool:
-        """Push log text to Loki with structured labels."""
+                        log_text: str, timestamp_ns: Optional[int] = None,
+                        phase: Optional[str] = None) -> bool:
+        """Push log text to Loki with structured labels.
+
+        phase ("plan" / "apply") marks which pod of a two-phase Terraform run the
+        lines came from, so the log viewer can head each part correctly.
+        """
         if not log_text or not log_text.strip():
             logger.debug(f"No logs to push for request {request_id}")
             return False
@@ -104,15 +109,18 @@ class LogPersistenceService:
         if timestamp_ns is None:
             timestamp_ns = int(time.time() * 1e9)
 
+        labels = {
+            "app": "qubiva",
+            "job_type": job_type,
+            "request_id": request_id,
+            "project": project_name,
+        }
+        if phase:
+            labels["phase"] = phase
         payload = {
             "streams": [
                 {
-                    "stream": {
-                        "app": "qubiva",
-                        "job_type": job_type,
-                        "request_id": request_id,
-                        "project": project_name,
-                    },
+                    "stream": labels,
                     "values": []
                 }
             ]
@@ -144,55 +152,75 @@ class LogPersistenceService:
             logger.error(f"Failed to push logs to Loki for {request_id}: {e}")
             return False
 
-    async def query_logs(self, request_id: str, limit: int = 5000) -> Optional[str]:
-        """Query logs from Loki by request_id. Returns full log text or None.
+    # Loki caps one query at 5000 entries by default; read in pages of this size.
+    PAGE_SIZE = 5000
+    # Safety stop for a runaway log (well beyond the 50,000 lines read from a pod).
+    MAX_LINES = 200000
 
-        Uses tiered time ranges: tries recent first (fast), widens if needed.
+    async def _query_page(self, client, request_id: str, start_ns: int, end_ns: int):
+        """One Loki page: (timestamp_ns, line, phase) tuples in time order, or None on error."""
+        params = {
+            "query": f'{{app="qubiva", request_id="{request_id}"}}',
+            "direction": "forward",
+            "limit": self.PAGE_SIZE,
+            "start": str(start_ns),
+            "end": str(end_ns),
+        }
+        resp = await client.get(f"{self.loki_url}/loki/api/v1/query_range", params=params)
+        if resp.status_code != 200:
+            logger.warning(f"Loki query failed ({resp.status_code}): {resp.text[:200]}")
+            return None
+        rows = []
+        for stream in resp.json().get("data", {}).get("result", []):
+            phase = (stream.get("stream") or {}).get("phase")
+            for ts, line in stream.get("values", []):
+                rows.append((int(ts), line, phase))
+        rows.sort(key=lambda r: r[0])
+        return rows
+
+    async def query_log_entries(self, request_id: str) -> list:
+        """All stored lines of a run, in order, as (timestamp_ns, line, phase).
+
+        Reads page by page, so long logs are complete (a single query stops at
+        5000 lines). Tries the last 7 days first (fast), then widens.
         """
         try:
             client = self._get_client()
-            end = datetime.now(timezone.utc)
-
-            # Try progressively wider ranges - most queries hit recent logs
-            for days_back in (7, 30, 91):
-                start = end - timedelta(days=days_back)
-                params = {
-                    "query": f'{{app="qubiva", request_id="{request_id}"}}',
-                    "direction": "forward",
-                    "limit": limit,
-                    "start": str(int(start.timestamp() * 1e9)),
-                    "end": str(int(end.timestamp() * 1e9)),
-                }
-
+            end_ns = int(datetime.now(timezone.utc).timestamp() * 1e9)
+            for days_back in (7, 30, 91, 400):
+                start_ns = end_ns - int(days_back * 86400 * 1e9)
                 try:
-                    resp = await client.get(
-                        f"{self.loki_url}/loki/api/v1/query_range",
-                        params=params,
-                    )
+                    page = await self._query_page(client, request_id, start_ns, end_ns)
                 except Exception:
-                    # Timeout or connection error - try wider range
+                    continue  # timeout or connection error: try a wider range
+                if not page:
                     continue
-
-                if resp.status_code != 200:
-                    logger.warning(f"Loki query failed ({resp.status_code}) with {days_back}d range")
-                    continue
-
-                data = resp.json()
-                result = data.get("data", {}).get("result", [])
-
-                if result:
-                    all_lines = []
-                    for stream in result:
-                        for ts, line in stream.get("values", []):
-                            all_lines.append((int(ts), line))
-                    all_lines.sort(key=lambda x: x[0])
-                    return '\n'.join(line for _, line in all_lines)
-
-            return None
-
+                rows = list(page)
+                while len(page) >= self.PAGE_SIZE and len(rows) < self.MAX_LINES:
+                    page = await self._query_page(client, request_id, rows[-1][0] + 1, end_ns)
+                    if not page:
+                        break
+                    rows.extend(page)
+                return rows
+            return []
         except Exception as e:
             logger.error(f"Failed to query logs from Loki for {request_id}: {e}")
-            return None
+            return []
+
+    async def query_log_blocks(self, request_id: str) -> list:
+        """Stored lines grouped by phase, in order: [{"phase": "plan"|"apply"|None, "lines": [...]}]."""
+        blocks = []
+        for _, line, phase in await self.query_log_entries(request_id):
+            if blocks and blocks[-1]["phase"] == phase:
+                blocks[-1]["lines"].append(line)
+            else:
+                blocks.append({"phase": phase, "lines": [line]})
+        return blocks
+
+    async def query_logs(self, request_id: str) -> Optional[str]:
+        """Full stored log text of a run (all phases, in order), or None."""
+        rows = await self.query_log_entries(request_id)
+        return '\n'.join(line for _, line, _ in rows) if rows else None
 
     async def delete_old_logs(self, job_type: str, retention_days: int) -> bool:
         """Delete logs older than retention_days for a specific job type using Loki Delete API."""

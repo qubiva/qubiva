@@ -103,6 +103,9 @@ class IaCJobTrigger:
                 if isinstance(log_text, bytes):
                     log_text = log_text.decode("utf-8", errors="replace")
 
+                # Apply-phase jobs of a two-phase run end in "-a" (see trigger_terraform_command).
+                phase = 'apply' if job_name.endswith('-a') else 'plan'
+
                 pushed_to_loki = False
                 if self.log_persistence:
                     pushed_to_loki = await self.log_persistence.push_logs(
@@ -110,13 +113,21 @@ class IaCJobTrigger:
                         job_type='terraform',
                         project_name=project_name,
                         log_text=log_text,
+                        phase=phase,
                     )
 
                 # Always write to MongoDB partial_logs for immediate availability.
                 # Loki has an indexing delay — query_range returns empty for
                 # several seconds after a successful push.
                 if self.request_tracker:
-                    fallback_text = log_text[-512000:] if len(log_text) > 512000 else log_text
+                    combined = log_text
+                    if phase == 'apply':
+                        # Keep the plan phase too: this copy is the whole run's log.
+                        ok, details = await self.request_tracker.get_request_details(request_id)
+                        earlier = (details or {}).get("partial_logs") if ok and isinstance(details, dict) else None
+                        if earlier:
+                            combined = earlier.rstrip('\n') + '\n' + log_text
+                    fallback_text = combined[-512000:] if len(combined) > 512000 else combined
                     await self.request_tracker.update_request_fields(
                         request_id, {"partial_logs": fallback_text}
                     )
