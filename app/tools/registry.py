@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from app.access import has_project_permission
+from app.audit_events import Category, Event, Outcome, Severity
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -164,25 +165,64 @@ def parse_arguments(arguments) -> Tuple[Optional[dict], Optional[dict]]:
     return arguments, None
 
 
-async def run_tool(ctx: ToolContext, name: str, arguments) -> Any:
-    """Check permissions and run one tool. Never raises: errors come back as
-    {"error": ...} so the caller (and the model) can explain them."""
+# Every tool call, from the Cloud Analyst or through MCP, is recorded here.
+AI_TOOL_CALL = Event("ai_tool_call", Category.AI, Severity.INFO, "ai_tool", label="AI tool call")
+
+
+def _summarise_args(args: Any) -> dict:
+    """Arguments for the audit log, shortened."""
+    if not isinstance(args, dict):
+        return {}
+    return {k: (v[:300] if isinstance(v, str) else v) for k, v in list(args.items())[:12]}
+
+
+async def run_tool(ctx: ToolContext, name: str, arguments, read_only: bool = False) -> Any:
+    """Check permissions, run one tool and record the call in the audit log. Never
+    raises: errors come back as {"error": ...} so the caller (and the model) can
+    explain them. read_only: the caller's token may not start anything."""
+    result, outcome, needs = await _run(ctx, name, arguments, read_only)
+    await _audit_call(ctx, name, arguments, result, outcome, needs)
+    return result
+
+
+async def _run(ctx: ToolContext, name: str, arguments, read_only: bool):
     spec = REGISTRY.get(name)
     if spec is None:
-        return {"error": f"Unknown tool: {name}"}
+        return {"error": f"Unknown tool: {name}"}, Outcome.SUCCESS, None
+    if read_only and spec.writes:
+        return ({"error": "This API token is read-only, so it can't start runs. Use a token without "
+                          "the read-only option, or start the run in Qubiva."}, Outcome.DENIED, None)
     args, problem = parse_arguments(arguments)
     if problem:
-        return problem
+        return problem, Outcome.SUCCESS, None
     if spec.takes_project:
         project, denied = await resolve_project(ctx, args, spec)
         if denied:
-            return denied
+            return denied, Outcome.DENIED, list(spec.permission or ctx.per_project_permission or [])
         args = {**args, "project_name": project}
     try:
-        return await spec.handler(ctx, args)
+        return await spec.handler(ctx, args), Outcome.SUCCESS, None
     except Exception as e:
         logger.exception("Tool %s failed", name)
-        return {"error": f"{name} failed: {e}"}
+        return {"error": f"{name} failed: {e}"}, Outcome.FAILED, None
+
+
+async def _audit_call(ctx: ToolContext, name: str, arguments, result, outcome: Outcome, needs):
+    if not ctx.audit_logger:
+        return
+    from app.audit_logger import started_via_label
+    error = result.get("error") if isinstance(result, dict) else None
+    details = {"via": started_via_label(ctx.source), "args": _summarise_args(arguments), "ok": not error}
+    if error:
+        details["error" if outcome == Outcome.SUCCESS else "reason"] = str(error)[:300]
+    if needs:
+        details["needs"] = needs
+    project = arguments.get("project_name", "") if isinstance(arguments, dict) else ""
+    try:
+        await AI_TOOL_CALL.write(ctx.user, name, project or "", details, outcome=outcome,
+                                 audit_logger=ctx.audit_logger)
+    except Exception as e:
+        logger.warning("Could not audit tool call %s: %s", name, e)
 
 
 def listed_tools(order: Optional[List[str]] = None) -> List[ToolSpec]:

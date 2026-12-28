@@ -13,6 +13,10 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 import app.deps as deps
+from app.audit_events import Category, Severity
+from app.decorators import RUN_STARTED
+from app.tools.registry import AI_TOOL_CALL
+from app.auditing import audit, audited, not_audited
 from app.auth_helpers import authenticate_http_user
 from app.mcp_server import PARSE_ERROR, INVALID_REQUEST, McpServer, _error
 
@@ -50,6 +54,7 @@ def _unauthorized(detail: str) -> JSONResponse:
 
 
 @router.post("/mcp", include_in_schema=False)
+@audited(AI_TOOL_CALL, also=(RUN_STARTED,), recorded_elsewhere=True)  # written by app/tools (run_tool, action tools)
 async def mcp_post(request: Request):
     if not deps.mcp_enabled():
         return JSONResponse(status_code=403, content={"detail": "MCP is turned off by your Qubiva administrator."})
@@ -103,6 +108,7 @@ async def mcp_get():
 
 
 @router.delete("/mcp", include_in_schema=False)
+@not_audited("ends an MCP session; nothing is stored")
 async def mcp_delete():
     # Stateless: nothing to tear down (query pods stop when idle).
     return Response(status_code=204)
@@ -126,6 +132,8 @@ async def get_mcp_setting(request: Request, user: dict = Depends(authenticate_ht
 
 
 @router.put("/api/v1/mcp/settings", tags=["mcp"])
+@audited("update_mcp_setting", category=Category.AI, severity=Severity.INFO, target_type="org", org_level=True,
+         target=lambda kw: "mcp")
 async def set_mcp_setting(body: McpSetting, user: dict = Depends(authenticate_http_user)):
     """Turn the MCP server on or off for the organisation (org admins)."""
     if "org_admin" not in (user.get("org_roles") or []):
@@ -133,6 +141,5 @@ async def set_mcp_setting(body: McpSetting, user: dict = Depends(authenticate_ht
     if body.enabled and not deps.mcp_deployment_enabled():
         raise HTTPException(status_code=409, detail="MCP is turned off in the deployment settings (Helm mcp.enabled).")
     await deps.save_mcp_setting(body.enabled, user["username"])
-    await deps.audit_logger.log_event("update_mcp_setting", user["username"], "org", "mcp",
-                                      details={"enabled": body.enabled})
+    audit.note(enabled=body.enabled)
     return {"enabled": body.enabled}

@@ -7,6 +7,8 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.audit_events import Category, Severity
+from app.auditing import audit, audited, not_audited
 from app.deps import (
     alerts_manager,
     alert_configurator as _alert_configurator_default,
@@ -221,6 +223,7 @@ async def verify_azure_webhook(payload: dict, expected_subscription_id: str, exp
 # ---- Webhook endpoint ----
 
 @router.post("/api/v1/webhooks/cloud_alerts/{project_name}/{cloud_platform}/{account_id}")
+@not_audited("incoming alerts sent by cloud providers; they are listed on the Alerts page")
 async def receive_cloud_alert_webhook(
     project_name: str,
     cloud_platform: str,
@@ -419,6 +422,8 @@ async def list_alerts(
 # Alert Configuration Endpoints
 @router.post("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/alerts/configure")
 @permissions(["project_cloud_account_update"])
+@audited("configure_alerts", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="cloud_account",
+         label="Configured cloud alerts", target="account_id")
 async def configure_cloud_alerts(
     project_name: str,
     cloud_platform: str,
@@ -449,6 +454,7 @@ async def configure_cloud_alerts(
             webhook_token=webhook_token
         )
 
+        audit.note(cloud_platform=cloud_platform)
         return {
             "message": "Alerts configured successfully",
             "webhook_url": webhook_url,
@@ -500,6 +506,7 @@ async def get_alert_configuration_status(
 
 @router.post("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/alerts/validate")
 @permissions(["project_cloud_account_get"])
+@not_audited("checks the alert setup; changes nothing")
 async def validate_alert_configuration(
     project_name: str,
     cloud_platform: str,
@@ -522,6 +529,8 @@ async def validate_alert_configuration(
 
 @router.delete("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/alerts/configure")
 @permissions(["project_cloud_account_update"])
+@audited("remove_alerts", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="cloud_account",
+         label="Removed cloud alerts", target="account_id")
 async def remove_alert_configuration(
     project_name: str,
     cloud_platform: str,
@@ -538,6 +547,7 @@ async def remove_alert_configuration(
         )
 
         if result:
+            audit.note(cloud_platform=cloud_platform)
             return {"message": "Alert configuration removed successfully"}
         else:
             raise HTTPException(status_code=404, detail="Alert configuration not found")
@@ -603,6 +613,8 @@ async def get_alert(
 
 @router.put("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/alerts/{alert_id}/resolve")
 @permissions([])
+@audited("resolve_alert", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="alert",
+         target="alert_id")
 async def resolve_alert(
     project_name: str,
     cloud_platform: str,
@@ -637,6 +649,7 @@ async def resolve_alert(
         if not result:
             raise HTTPException(status_code=400, detail="Failed to resolve alert")
 
+        audit.note(cloud_account=account_id)
         return {"message": "Alert resolved successfully"}
     except HTTPException:
         raise

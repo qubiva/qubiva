@@ -16,8 +16,9 @@ class Audit:
     def __init__(self):
         self.events = []
 
-    async def log_event(self, action, user, target_type, target_id="", project_name="", details=None):
-        self.events.append((action, user, target_id, project_name, details))
+    async def log_event(self, action, user, target_type, target_id="", project_name="", details=None,
+                        severity=None, outcome=None, ip=""):
+        self.events.append((action, user, target_id, project_name, details, severity, outcome))
 
 
 class Deps:
@@ -103,8 +104,11 @@ async def test_tool_calls_use_the_users_permissions_and_are_audited():
     reply, _ = await rpc(server, "tools/call", {"name": "list_available_accounts", "arguments": {}})
     assert reply["result"]["isError"] is False
     assert {a["project_name"] for a in reply["result"]["structuredContent"]["accounts"]} == {"alpha"}
-    assert [e[0] for e in deps.audit_logger.events] == ["mcp_tool_call", "mcp_tool_call"]
+    assert [e[0] for e in deps.audit_logger.events] == ["ai_tool_call", "ai_tool_call"]
     assert deps.audit_logger.events[0][2:4] == ("get_project_members", "beta")
+    # the refused call is recorded as refused (a warning), the other as done
+    assert [e[6].value for e in deps.audit_logger.events] == ["denied", "success"]
+    assert deps.audit_logger.events[0][4]["via"] == "MCP (test-client)" or deps.audit_logger.events[0][4]["via"].startswith("MCP")
 
 
 async def test_live_sql_needs_the_analyst_permission():
@@ -198,7 +202,9 @@ async def test_only_org_admins_change_the_switch_and_changes_are_audited(monkeyp
         await set_mcp_setting(McpSetting(enabled=False), {"username": "engineer", "org_roles": []})
     assert err.value.status_code == 403 and saved == []
     assert await set_mcp_setting(McpSetting(enabled=False), {"username": "boss", "org_roles": ["org_admin"]}) == {"enabled": False}
-    assert saved == [(False, "boss")] and audit.events[0][0] == "update_mcp_setting"
+    assert saved == [(False, "boss")]
+    # the refused attempt and the change, both as the route's own event
+    assert [(e[0], e[6].value) for e in audit.events] == [("update_mcp_setting", "denied"), ("update_mcp_setting", "success")]
     monkeypatch.setattr(deps, "mcp_deployment_enabled", lambda: False)
     with pytest.raises(HTTPException) as err:
         await set_mcp_setting(McpSetting(enabled=True), {"username": "boss", "org_roles": ["org_admin"]})

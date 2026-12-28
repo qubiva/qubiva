@@ -2,7 +2,7 @@
 
 {% block alert_manager_styles %}
 {{ super() }}
-<link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/daterangepicker/daterangepicker.css" />
+<link rel="stylesheet" type="text/css" href="{{ static_content_url }}/static/plugins/daterangepicker/daterangepicker.css" />
 <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/alerts.css">
 {% endblock %}
 
@@ -195,7 +195,7 @@
 <script>
     const currentUser = '{{ user }}';  // Only this is needed from Jinja
 </script>
-<script type="text/javascript" src="https://cdn.jsdelivr.net/momentjs/latest/moment.min.js"></script>
-<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/daterangepicker/daterangepicker.min.js"></script>
+<script type="text/javascript" src="{{ static_content_url }}/static/plugins/moment/moment.min.js"></script>
+<script type="text/javascript" src="{{ static_content_url }}/static/plugins/daterangepicker/daterangepicker.js"></script>
 <script src="{{ static_content_url }}/static/custom/js/alert-manager.js"></script>
 {% endblock %}

@@ -11,6 +11,7 @@ from typing import List, Optional
 from anyio import to_thread
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException
 
+from app.auditing import not_audited
 from app.deps import (
     authenticator,
     email_service,
@@ -61,6 +62,7 @@ async def get_all_sprints(
 
 @router.post("/api/v1/projects/{project_name}/sprints/create")
 @permissions(["project_get"])  # project members (no task-specific roles exist)
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def create_sprint(
     project_name: str,
     sprint_data: Models.SprintCreateRequest,
@@ -104,6 +106,7 @@ async def get_sprint(
 
 @router.put("/api/v1/projects/{project_name}/sprints/{sprint_id}")
 @permissions(["project_get"])  # project members (no task-specific roles exist)
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def edit_sprint(
     project_name: str,
     sprint_id: str,
@@ -127,6 +130,7 @@ async def edit_sprint(
 
 @router.post("/api/v1/projects/{project_name}/tasks/create")
 @permissions(["project_get"])  # project members (no task-specific roles exist)
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def create_task(
     project_name: str,
     task_data: Models.TaskCreate,
@@ -162,6 +166,7 @@ async def create_task(
 
 @router.put("/api/v1/projects/{project_name}/tasks/edit/{task_id}")
 @permissions(["project_get"])  # project members (no task-specific roles exist)
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def edit_task(
     project_name: str,
     task_id: str,
@@ -222,6 +227,7 @@ async def get_task(
 
 @router.delete("/api/v1/projects/{project_name}/tasks/{task_id}")
 @permissions(["project_get"])  # project members (no task-specific roles exist)
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def delete_task(
     project_name: str, task_id: str,
     user: dict = Depends(authenticate_http_user),
@@ -256,6 +262,7 @@ async def get_all_tasks(
 
 @router.post("/api/v1/projects/{project_name}/tasks/{task_id}/comments")
 @permissions(["project_get"])  # project members (no task-specific roles exist)
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def add_comments(
     project_name: str,
     task_id: str,
@@ -315,6 +322,7 @@ async def get_task_comments(
 
 @router.put("/api/v1/projects/{project_name}/tasks/{task_id}/comments")
 @permissions(["project_get"])  # project members (no task-specific roles exist)
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def edit_comment(
     project_name: str,
     task_id: str,
@@ -374,6 +382,7 @@ async def get_project_tags(
 
 @router.put("/api/v1/projects/{project_name}/tags/update")
 @permissions(["project_edit"])
+@not_audited("everyday project work (tasks, comments, sprints, tags)")
 async def update_tags(
     project_name: str,
     tags_data: Models.TagsUpdate,

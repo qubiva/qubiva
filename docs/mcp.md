@@ -15,7 +15,7 @@ results, alerts and Terraform/OpenTofu runs — with **your** Qubiva permissions
 ## What you can ask
 
 - "What's in our AWS account by type and region, and what isn't tagged?"
-- "What does the GCP project cost by service, and is the cost going up?"
+- "What does the AWS account cost by service, and is the cost going up?"
 - "Which CIS controls fail in prod, and on which resources?"
 - "Run the public-access benchmark on the staging account and tell me when it's done."
 - "Plan workspace `network-prod` and tell me what would change."
@@ -111,14 +111,15 @@ servers.
 | `list_available_accounts` | Cloud accounts you can use | membership |
 | `get_inventory_summary` | Resources by type and region, tag coverage, cost (latest discovery) | cloud account view |
 | `find_resources` | Find resources by type, region, tag or name (latest discovery) | cloud account view |
-| `get_costs` | Cost by service and the trend over recent discoveries | cloud account view |
+| `get_costs` | Cost by service and the trend over recent discoveries (AWS and Azure; see below) | cloud account view |
 | `get_compliance_results` | Latest benchmark results: score, failing controls, example resources | cloud account view |
 | `list_open_alerts` | Open cloud alerts | membership |
 | `list_project_workspaces` | Terraform/OpenTofu workspaces | membership |
 | `get_request_history`, `get_request_details`, `get_request_logs` | Runs, their details and logs | workspace run |
 | `get_run_status` | Live status of a run, with a link | depends on the run |
 | `get_plan` | What a Terraform run will add, change, replace or destroy | workspace run |
-| `get_project_members`, `get_audit_log` | Who is in the project, who changed what | membership |
+| `get_project_members` | Who is in the project | membership |
+| `get_audit_log` | Who changed what, who started and approved runs | project admin |
 | `search_tables`, `get_table_schema` | Find the live-query tables and their columns | — |
 | `connect_account`, `run_query` | Read-only SQL against the live cloud | Cloud Analyst |
 | `list_benchmarks` | Benchmarks you can run, by category | cloud account view |
@@ -127,6 +128,10 @@ servers.
 
 ✱ Starts a run. Hidden from and refused for read-only tokens. Started runs show in Qubiva's runs
 list labelled *via MCP*, with live status; the tool returns a link to follow it.
+
+Costs come from AWS and Azure cost data. Qubiva does not collect GCP billing (it is only
+available through a BigQuery billing export), so for GCP accounts, and whenever cost data could
+not be read, `get_costs` returns no cost (`null`) with the reason instead of $0. A real $0 stays $0.
 
 Stored-data tools answer instantly from the latest discovery and benchmark runs and say when that
 data is from. Live queries start a query engine for you on first use (about two minutes the first
@@ -139,8 +144,8 @@ time; the tool says "starting, try again shortly" meanwhile) and stop it after 1
   limited to a single read-only `SELECT`.
 - **Read-only tokens** can't start anything, through MCP or the REST API.
 - **Revoking a token** (API Tokens → Revoke) stops it immediately.
-- **Every tool call is audit-logged** (user, tool, arguments, client) — see the audit log, action
-  `mcp_tool_call`.
+- **Every tool call is audit-logged** (user, tool, arguments, client): see the Audit Log page,
+  category *AI and MCP*.
 - **Token only.** Browser cookies are ignored on `/mcp`, and browser requests from other sites are
   refused.
 

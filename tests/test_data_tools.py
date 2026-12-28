@@ -11,7 +11,7 @@ DISCOVERY = {
         "total_resources": 3, "total_cost": 12.5, "currency": "USD",
         "by_type": {"aws_s3_bucket": 2, "aws_ec2_instance": 1}, "by_region": {"us-east-1": 3},
         "by_service_cost": {"S3": 2.5, "EC2": 10.0}, "tagging": {"tagged": 1, "untagged": 2},
-        "skipped_resource_types": [], "cost_status": "ok",
+        "skipped_resource_types": [], "cost_status": None,  # set only when there is no cost data
     },
     "resources": [
         {"resource_type": "aws_s3_bucket", "resource_id": "logs-bucket", "resource_name": "logs-bucket", "region": "us-east-1", "tags": {}},

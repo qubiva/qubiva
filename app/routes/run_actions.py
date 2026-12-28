@@ -14,6 +14,8 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.audit_events import Category, Severity, DESTROY
+from app.auditing import audit, audited
 from app.deps import (
     ConfigManager,
     log_persistence,
@@ -34,6 +36,13 @@ from app.iac_executor import IaCJobTrigger
 logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter()
+
+
+def _run_details(request_id: str, run: dict) -> dict:
+    """Audit details for an action on a run: its ID and run type (so an approved
+    destroy reads as a destroy)."""
+    from app.audit_logger import run_type_label
+    return {"run_id": request_id, "run_type": run_type_label("terraform_run", (run or {}).get("phases"))}
 
 
 async def _require_workspace_execute(user: dict, project_name: str):
@@ -73,6 +82,8 @@ async def get_plan_output(
 
 
 @router.post("/api/v1/projects/{project_name}/workspaces/{workspace_name}/runs/{request_id}/approve")
+@audited("approve_run", category=Category.RUNS, severity=Severity.INFO, target_type="workspace", when=(DESTROY,),
+         target="workspace_name")
 async def approve_plan(
     project_name: str,
     workspace_name: str,
@@ -161,6 +172,7 @@ async def approve_plan(
         if result.get("status") == "error":
             raise HTTPException(status_code=500, detail=result.get("error", "Apply trigger failed"))
 
+        audit.note(**_run_details(request_id, details))
         return {
             "status": "success",
             "message": "Plan approved — apply phase started",
@@ -177,6 +189,8 @@ async def approve_plan(
 
 
 @router.post("/api/v1/projects/{project_name}/workspaces/{workspace_name}/runs/{request_id}/reject")
+@audited("reject_run", category=Category.RUNS, severity=Severity.INFO, target_type="workspace",
+         target="workspace_name")
 async def reject_plan(
     project_name: str,
     workspace_name: str,
@@ -203,6 +217,7 @@ async def reject_plan(
     # Mark as rejected
     await tracker.update_request_fields(request_id, {"rejected_by": username})
     await tracker.update_request_state(request_id, "rejected")
+    audit.note(**_run_details(request_id, details))
 
     # Release workspace lock so other runs can proceed
     await project_manager.set_workspace_state(project_name, workspace_name, False)
@@ -231,6 +246,8 @@ async def reject_plan(
 
 
 @router.post("/api/v1/projects/{project_name}/workspaces/{workspace_name}/runs/{request_id}/cancel")
+@audited("cancel_run", category=Category.RUNS, severity=Severity.INFO, target_type="workspace",
+         target="workspace_name")
 async def cancel_queued_run(
     project_name: str,
     workspace_name: str,
@@ -251,6 +268,7 @@ async def cancel_queued_run(
         raise HTTPException(status_code=400, detail=f"Run is not queued (state: {doc.get('state')})")
 
     await tracker.update_request_state(request_id, "cancelled")
+    audit.note(**_run_details(request_id, doc))
 
     return {
         "status": "success",

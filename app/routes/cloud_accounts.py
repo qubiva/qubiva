@@ -10,8 +10,10 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.audit_changes import dict_changes, field_changes
+from app.audit_events import Category, Severity
+from app.auditing import audit, audited
 from app.deps import (
-    audit_logger,
     project_manager,
 )
 from app.models import Models
@@ -41,6 +43,8 @@ async def get_project_credentials(
 
 @router.post("/api/v1/projects/{project_name}/credentials")
 @permissions(["project_credential_create"])
+@audited("create_credential", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="credential",
+         target="credential_data.credential_name")
 async def create_project_credential(
     project_name: str,
     credential_data: Models.CredentialData,
@@ -50,7 +54,6 @@ async def create_project_credential(
     username = user.get("username", "")
     success, message = await project_manager.create_credential(project_name, credential_data.dict(), acting_user=username)
     if success:
-        await audit_logger.log_event("create_credential", username, "credential", credential_data.credential_name, project_name)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -124,6 +127,8 @@ async def get_credential_details(
 
 @router.put("/api/v1/projects/{project_name}/credentials/{credential_name}")
 @permissions(["project_credential_edit"])
+@audited("update_credential", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="credential",
+         target="credential_name")
 async def update_credential(
     project_name: str,
     credential_name: str,
@@ -136,7 +141,8 @@ async def update_credential(
         project_name, credential_name, credential_update.dict(), acting_user=username
     )
     if success:
-        await audit_logger.log_event("update_credential", username, "credential", credential_name, project_name)
+        fields = sorted(k for k in (credential_update.auth_secrets or {}) if k != "type")
+        audit.note(changes=["secret values replaced" + (f" ({', '.join(fields)})" if fields else "")])
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -144,6 +150,8 @@ async def update_credential(
 
 @router.delete("/api/v1/projects/{project_name}/credentials/{credential_name}")
 @permissions(["project_credential_delete"])
+@audited("delete_credential", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="credential",
+         target="credential_name")
 async def delete_credential(
     project_name: str,
     credential_name: str,
@@ -153,7 +161,6 @@ async def delete_credential(
     username = user.get("username", "")
     success, message = await project_manager.delete_credential(project_name, credential_name, acting_user=username)
     if success:
-        await audit_logger.log_event("delete_credential", username, "credential", credential_name, project_name)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -198,6 +205,8 @@ async def get_cloud_accounts(
 
 @router.put("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/edit")
 @permissions(["project_cloud_account_edit"])
+@audited("update_cloud_account", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="cloud_account",
+         target="account_id")
 async def edit_cloud_account(
     project_name: str,
     cloud_platform: str,
@@ -221,11 +230,24 @@ async def edit_cloud_account(
         updated_account["credential_reference"] = cloud_account_update.credential_reference
 
     username = user.get("username", "")
+    found, before = await project_manager.get_cloud_account_details(project_name, cloud_platform, account_id)
+    before = before if found and isinstance(before, dict) else {}
     success, response = await project_manager.update_project_cloud_account(
         project_name, cloud_platform, account_id, updated_account, acting_user=username
     )
     if success:
-        await audit_logger.log_event("update_cloud_account", username, "cloud_account", account_id, project_name, details={"cloud_platform": cloud_platform})
+        changes = field_changes(before, updated_account, {"credential_reference": "credential"})
+        if cloud_account_update.auth_secrets:
+            changes.append("sign-in details replaced")  # stored encrypted, so new values are not compared
+        changes += dict_changes("variable", before.get("variables"), cloud_account_update.variables)
+        # secrets: only names added or removed can be known reliably here
+        changes += [c for c in dict_changes("secret", before.get("secrets"), cloud_account_update.secrets)
+                    if not c.endswith(" changed")]
+        if changes:
+            audit.note(changes=changes)
+        else:
+            audit.skip()
+        audit.note(cloud_platform=cloud_platform)
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)
@@ -233,6 +255,8 @@ async def edit_cloud_account(
 
 @router.post("/api/v1/projects/{project_name}/add_cloud_account")
 @permissions(["project_cloud_account_create"])
+@audited("add_cloud_account", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="cloud_account",
+         target="request.account_id")
 async def add_cloud_account_to_project(
     project_name: str,
     request: Models.CloudAccount,
@@ -244,7 +268,7 @@ async def add_cloud_account_to_project(
         project_name, request.model_dump(), acting_user=username
     )
     if success:
-        await audit_logger.log_event("add_cloud_account", username, "cloud_account", request.account_id, project_name, details={"cloud_platform": request.cloud_platform})
+        audit.note(cloud_platform=request.cloud_platform)
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)
@@ -254,6 +278,8 @@ async def add_cloud_account_to_project(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/delete"
 )
 @permissions(["project_cloud_account_delete"])
+@audited("delete_cloud_account", category=Category.CONFIGURATION, severity=Severity.WARNING,
+         target_type="cloud_account", target="account_id")
 async def remove_cloud_account_from_project(
     project_name: str,
     account_id: str,
@@ -265,7 +291,6 @@ async def remove_cloud_account_from_project(
         project_name, account_id, acting_user=username
     )
     if success:
-        await audit_logger.log_event("delete_cloud_account", username, "cloud_account", account_id, project_name)
         return {"message": response}
     raise HTTPException(status_code=404, detail=response)
 
@@ -292,6 +317,8 @@ async def search_github_repos(
 
 @router.post("/api/v1/projects/{project_name}/git_repos/add")
 @permissions(["project_git_repo_add"])
+@audited("add_github_repo", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="github_repo",
+         target="github_repo.repo_name")
 async def add_github_repo_to_project(
     project_name: str,
     github_repo: Models.GitHubRepoDetails,
@@ -303,7 +330,6 @@ async def add_github_repo_to_project(
         project_name, github_repo.dict(), acting_user=username
     )
     if success:
-        await audit_logger.log_event("add_github_repo", username, "github_repo", github_repo.repo_name, project_name)
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)
@@ -344,6 +370,8 @@ async def get_github_repo_details(
 
 @router.put("/api/v1/projects/{project_name}/git_repos/{repo_name}/edit")
 @permissions(["project_git_repo_edit"])
+@audited("update_github_repo", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="github_repo",
+         target="repo_name")
 async def edit_github_repo(
     project_name: str,
     repo_name: str,
@@ -352,11 +380,20 @@ async def edit_github_repo(
     user_permissions: List[str] = Depends(lambda: []),
 ):
     username = user.get("username", "")
+    found, before = await project_manager.get_github_repo_details(project_name, repo_name)  # token decrypted
+    before = before if found and isinstance(before, dict) else {}
     success, response = await project_manager.update_github_repo(
         project_name, repo_name, github_repo_update.dict(), acting_user=username
     )
     if success:
-        await audit_logger.log_event("update_github_repo", username, "github_repo", repo_name, project_name)
+        changes = field_changes(before, github_repo_update.dict(), {
+            "branch": "branch", "terraform_config_path": "Terraform path", "policy_governance_path": "policy path",
+            "discovery_queries_path": "queries path", "custom_benchmark_path": "benchmark path", "token": "token"},
+            secret_fields=["token"])
+        if changes:
+            audit.note(changes=changes)
+        else:
+            audit.skip()
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)
@@ -364,6 +401,8 @@ async def edit_github_repo(
 
 @router.delete("/api/v1/projects/{project_name}/git_repos/{repo_name}/delete")
 @permissions(["project_git_repo_delete"])
+@audited("delete_github_repo", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="github_repo",
+         target="repo_name")
 async def delete_github_repo_from_project(
     project_name: str,
     repo_name: str,
@@ -375,7 +414,6 @@ async def delete_github_repo_from_project(
         project_name, repo_name, acting_user=username
     )
     if success:
-        await audit_logger.log_event("delete_github_repo", username, "github_repo", repo_name, project_name)
         return {"message": response}
     else:
         raise HTTPException(status_code=404, detail=response)

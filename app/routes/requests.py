@@ -11,6 +11,8 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
 
+from app.audit_events import Category, Severity
+from app.auditing import audit, audited
 from app.deps import (
     artifacts_handler,
     logstreamer,
@@ -109,6 +111,7 @@ async def get_request_details(
 
 @router.post("/api/v1/projects/{project_name}/requests/{request_id}/stop")
 @permissions(["project_workspace_execute"])
+@audited("stop_run", category=Category.RUNS, severity=Severity.WARNING)
 async def stop_request_execution(
     project_name: str,
     request_id: str,
@@ -312,6 +315,13 @@ async def stop_request_execution(
     stopped_by = user.get("username", "unknown")
     await tracker.update_error_details(request_id, f"Stopped by {stopped_by}")
     await tracker.update_request_state(request_id, "cancelled")
+    from app.audit_logger import run_type_label
+    workspace = request_details.get("workspace_name")
+    audit.target(workspace or request_details.get("cloud_account") or "",
+                 type="workspace" if workspace else "cloud_account")
+    audit.note(run_id=request_id, state_before=current_state,
+               run_type=run_type_label(request_details.get("request_type", ""), request_details.get("phases"),
+                                       request_details.get("run_type") or ""))
 
     return {"status": "success", "message": f"Execution stopped for request {request_id}"}
 

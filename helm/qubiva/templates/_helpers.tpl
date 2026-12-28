@@ -84,3 +84,10 @@ Secret name — use existing or generate.
 {{- include "qubiva.fullname" . }}-secrets
 {{- end }}
 {{- end }}
+
+{{/*
+Audit retention in days (also when upgrading with --reuse-values from a chart without audit.retentionDays)
+*/}}
+{{- define "qubiva.auditRetentionDays" -}}
+{{- ((.Values.audit | default dict).retentionDays | default 365) -}}
+{{- end }}

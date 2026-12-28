@@ -32,6 +32,9 @@ def _json_request(path: str, body: dict) -> Request:
     return Request({
         "type": "http", "method": "POST", "path": path, "query_string": b"",
         "headers": [(b"content-type", b"application/json")], "client": ("127.0.0.1", 0),
+        # This tool writes the run's audit event itself (with its source). A scope key,
+        # not a header, so an HTTP caller cannot use it to skip auditing.
+        "qubiva_tool_run": True,
     }, receive)
 
 
@@ -49,7 +52,11 @@ async def _start(route, path: str, body: dict, **kwargs):
     return response, None
 
 
-async def _label_and_audit(ctx: ToolContext, run_id: str, action: str, target_type: str, target_id: str, project: str):
+async def _label_and_audit(ctx: ToolContext, run_id: str, run_type: str, target_type: str, target_id: str,
+                           project: str, extra: dict = None):
+    """Label the run with where it came from and write the same start_run audit
+    event as a run started in Qubiva."""
+    from app.audit_logger import started_via_label
     source = ctx.source.split(":")[0]
     fields = {"trigger_source": ctx.source, "started_via": SOURCE_LABELS.get(source, ctx.source)}
     try:
@@ -57,11 +64,14 @@ async def _label_and_audit(ctx: ToolContext, run_id: str, action: str, target_ty
     except Exception as e:
         logger.warning("Could not label run %s: %s", run_id, e)
     if ctx.audit_logger:
+        from app.decorators import RUN_STARTED
         try:
-            await ctx.audit_logger.log_event(action, ctx.user, target_type, target_id, project_name=project,
-                                             details={"run_id": run_id, "source": ctx.source})
+            await RUN_STARTED.write(ctx.user, target_id, project,
+                                    {"run_id": run_id, "run_type": run_type,
+                                     "started_via": started_via_label(ctx.source), **(extra or {})},
+                                    target_type=target_type, audit_logger=ctx.audit_logger)
         except Exception as e:
-            logger.warning("Could not audit %s: %s", action, e)
+            logger.warning("Could not audit run start %s: %s", run_id, e)
 
 
 def _benchmarks_for(platform: str):
@@ -141,7 +151,8 @@ async def _start_benchmark(ctx: ToolContext, args: dict):
     if err:
         return err
     run_id = response.get("request_id")
-    await _label_and_audit(ctx, run_id, "start_benchmark", "cloud_account", acct["account_id"], project)
+    await _label_and_audit(ctx, run_id, "Benchmark", "cloud_account", acct["account_id"], project,
+                           {"cloud_platform": acct["platform"], "benchmark": match["id"]})
     return {
         "run_id": run_id,
         "project_name": project,
@@ -194,7 +205,8 @@ async def _start_plan(ctx: ToolContext, args: dict):
     if err:
         return err
     run_id = response.get("request_id")
-    await _label_and_audit(ctx, run_id, "start_plan", "workspace", workspace, project)
+    await _label_and_audit(ctx, run_id, "Plan only", "workspace", workspace, project,
+                           {"phases": body["phases"]})
     return {
         "run_id": run_id,
         "project_name": project,

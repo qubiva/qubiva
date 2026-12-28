@@ -55,6 +55,7 @@ from app.routes import (
     project_tokens,
     run_actions,
     mcp,
+    audit,
 )
 
 log_level = getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO)
@@ -244,6 +245,17 @@ async def lifespan(app: FastAPI):
     await cleanup_analyst_sessions()
     await cleanup_analyst_conversations()
 
+    # Deliver audit events kept while Loki was unavailable (every 30s)
+    @repeat_every(seconds=30)
+    async def deliver_delayed_audit_events():
+        from app.deps import audit_logger
+        try:
+            await audit_logger.flush_outbox()
+        except Exception as e:
+            logger.warning(f"Delayed audit delivery failed: {e}")
+
+    await deliver_delayed_audit_events()
+
     # Initialize the session pod pool (pre-warm pods for instant dispatch)
     await session_manager.start_pool()
 
@@ -383,6 +395,10 @@ app = FastAPI(
     openapi_url=None,  # Disable automatic OpenAPI schema generation
 )
 
+# A write request to a route with no audit declaration is still recorded (app/auditing.py).
+from app.auditing import AuditSafetyNet  # noqa: E402
+app.add_middleware(AuditSafetyNet)
+
 
 # ---------------------------------------------------------------------------
 # Static files and template globals
@@ -480,6 +496,7 @@ app.include_router(ai_governance.router)
 app.include_router(project_tokens.router)
 app.include_router(run_actions.router)
 app.include_router(mcp.router)
+app.include_router(audit.router)
 
 
 if __name__ == "__main__":
