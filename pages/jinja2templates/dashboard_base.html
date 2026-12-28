@@ -196,6 +196,13 @@
     {% block ai_governance_styles %}{% endblock %}
     {% block mcp_server_styles %}{% endblock %}
     {% block audit_log_styles %}{% endblock %}
+    <style>
+      /* Permission-gated elements stay invisible until permissions-handler.js has checked them
+         (it then hides what the user can't use), so nothing flashes on screen first. */
+      [data-permission]:not([data-permission-applied="1"]),
+      [data-permission-denied]:not([data-permission-applied="1"]),
+      [data-permission-anywhere]:not([data-permission-applied="1"]) { visibility: hidden; }
+    </style>
 </head>
 
 <body class="hold-transition sidebar-mini">
@@ -302,7 +309,7 @@
 
                         <li class="nav-item menu-open">
                             <a href="#" class="nav-link {% if request.url.path.startswith('/dashboard/users') %}nav-link-active{% endif %}">
-                                <i data-permission='["org_user_add", "org_user_roles_edit"]' class="fas fa-user-friends nav-icon nav-icon-users"></i>
+                                <i class="fas fa-user-friends nav-icon nav-icon-users"></i>
                                 <p>
                                     Users
                                     <i class="right fas fa-angle-left"></i>
@@ -406,7 +413,7 @@
                                         <!-- Credentials -->
                                         <li class="nav-item nav-divider"></li>
                                         <li class="nav-header">CREDENTIALS</li>
-                                        <li class="nav-item">
+                                        <li class="nav-item" data-permission='["project_credential_get"]'>
                                             <a href="/dashboard/projects/{{ project_name }}/credentials"
                                             class="nav-link {% if request.url.path.endswith('/credentials') %}nav-link-active{% endif %}">
                                                 <i class="fas fa-key nav-icon nav-icon-credentials"></i>
@@ -566,8 +573,8 @@
                                 {% endif %}
                             </ul>
                         </li>
-                        <!-- Audit Log (the page shows only what the user may see) -->
-                        <li class="nav-item">
+                        <!-- Audit Log: for whoever may audit somewhere (org admins, admins of a project) -->
+                        <li class="nav-item" data-permission-anywhere='["project_audit_view"]'>
                             <a href="/dashboard/audit-log" class="nav-link {% if request.url.path == '/dashboard/audit-log' %}nav-link-active{% endif %}">
                                 <i class="nav-icon fas fa-clipboard-list"></i>
                                 <p>Audit Log</p>
@@ -719,6 +726,7 @@
 
 
         <!-- Intentionally load the user permissions at the end -->
+        <script>window.userAnywherePermissions = {{ (anywhere_permissions or [])|tojson }};</script>
         {% if permissions is defined %}
         <script>
             window.userPermissions = {{ permissions|tojson }};
@@ -729,7 +737,7 @@
         </script>
         {% endif %}
 
-        <script src="{{ static_content_url }}/static/custom/js/permissions-handler.js?v=2"></script>
+        <script src="{{ static_content_url }}/static/custom/js/permissions-handler.js?v=4"></script>
         <script src="{{ static_content_url }}/static/custom/js/url_path_display.js"></script>
         <script src="{{ static_content_url }}/static/custom/js/prevent_autofill.js"></script>
     </body>

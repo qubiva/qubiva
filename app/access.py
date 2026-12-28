@@ -79,3 +79,22 @@ async def has_project_permission(
             "Permission check failed for %s on %s: %s", username, project_name, e
         )
         return False
+
+
+async def anywhere_permissions(user: dict) -> List[str]:
+    """Permissions the user holds org-wide or in at least one project. Pages use it to
+    hide links to what the user can't use anywhere (e.g. the Audit Log for a user who
+    administers no project). Org admins: ["*"]."""
+    from app.deps import db_manager, rbac
+    org_roles = user.get("org_roles") or []
+    if "org_admin" in org_roles:
+        return ["*"]
+    perms = set(rbac._get_user_permissions(org_roles, []))
+    username = user.get("username")
+    projects = await db_manager.find_documents_with_projection(
+        "projects", {"members.username": username}, {"members": 1, "_id": 0})
+    for project in projects or []:
+        for member in project.get("members") or []:
+            if member.get("username") == username:
+                perms |= set(rbac._get_user_permissions([], member.get("roles") or []))
+    return sorted(perms)

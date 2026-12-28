@@ -144,6 +144,8 @@ def _compat_tr(name_or_request, context_or_name=None, *args, **kwargs):
     if isinstance(name_or_request, str):
         ctx = dict(context_or_name or {})
         request = ctx.pop("request", None)
+        if request is not None:  # permissions held anywhere, for the sidebar (app/auth_helpers._for_page)
+            ctx.setdefault("anywhere_permissions", getattr(request.state, "anywhere_permissions", []))
         return _orig_tr(request, name_or_request, ctx, *args, **kwargs)
     return _orig_tr(name_or_request, context_or_name, *args, **kwargs)
 
