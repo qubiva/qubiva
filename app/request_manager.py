@@ -184,9 +184,6 @@ class RequestTracker:
                 request.update(additional_details)
             await self.db_manager.insert_document(self.collection_name, request)
             await self.broadcast_update(request_id, request)
-            email_content = self.email_service.generate_dynamic_content(request)
-            complete_email_content = self.email_service.generate_standard_html("User Details", email_content)
-            self.email_service.send_email("User Information", complete_email_content, ["cirishafrank@gmail.com"])
             return True, request_id
         except Exception as e:
             return False, f"Failed to create request: {str(e)}"
