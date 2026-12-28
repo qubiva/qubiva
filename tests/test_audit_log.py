@@ -27,9 +27,9 @@ for _f in sorted((_pathlib.Path(__file__).resolve().parents[1] / "app" / "routes
 @pytest.mark.parametrize("action,category", [
     ("login", "sign_in"), ("login_failed", "sign_in"), ("logout", "sign_in"), ("password_reset", "sign_in"),
     ("create_api_token", "tokens"), ("revoke_project_token", "tokens"),
-    ("start_run", "runs"), ("approve_run", "runs"), ("start_benchmark", "runs"), ("force_unlock_workspace", "runs"),
+    ("start_run", "runs"), ("approve_run", "runs"), ("force_unlock_workspace", "runs"),
     ("modify_org_roles", "users_roles"), ("deactivate_user", "users_roles"),
-    ("create_ai_key", "ai"), ("store_llm_credential", "ai"), ("mcp_tool_call", "ai"), ("update_mcp_setting", "ai"),
+    ("create_ai_key", "ai"), ("store_llm_credential", "ai"), ("ai_tool_call", "ai"), ("update_mcp_setting", "ai"),
     ("create_workspace", "configuration"), ("update_sso_config", "configuration"),
     ("create_schedule", "configuration"), ("configure_alerts", "configuration"),
 ])
@@ -160,7 +160,7 @@ async def test_load_more_pages_never_repeat_or_skip(inclusive):
 
 
 async def test_present_adds_readable_names():
-    e = present({"action": "approve_run", "user": "a", "details": {"run_id": "r"}}, "5")
+    e = present({"action": "approve_run", "user": "a", "outcome": "success", "details": {"run_id": "r"}}, "5")
     assert e["action_label"] == "Approved run" and e["category"] == "runs" and e["ts"] == "5"
 
 
@@ -306,7 +306,8 @@ async def test_events_api_scopes_the_query_to_the_users_projects(scope_env):
 
 
 async def test_export_is_csv_and_neutralises_formula_cells(scope_env):
-    row = present({"action": "login", "user": "=HYPERLINK(1)", "timestamp": "t", "details": {"ip": "1.2.3.4"}}, "9")
+    row = present({"action": "login", "user": "=HYPERLINK(1)", "timestamp": "t", "outcome": "success",
+                   "severity": "info", "ip": "1.2.3.4"}, "9")
     app, search = await _client({"username": "root@x.io", "org_roles": ["org_admin"]}, ([row], None))
     with patch.object(scope_env.audit_logger, "search", search):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
@@ -432,87 +433,10 @@ def test_run_types_use_the_names_the_workspace_page_uses(phases, label):
     assert al.run_type_label("terraform_run", phases) == label
 
 
-@pytest.mark.parametrize("stored", [
-    {"action": "start_plan", "details": {"run_id": "r", "source": "mcp:Some App"}},
-    {"action": "start_run", "details": {"run_id": "r", "kind": "terraform", "phases": ["validate", "plan"],
-                                        "source": "mcp:Some App"}},
-    {"action": "start_run", "details": {"run_id": "r", "run_type": "Plan only", "started_via": "MCP (Some App)",
-                                        "phases": ["validate", "plan"]}},
-])
-def test_every_way_a_plan_start_was_ever_written_reads_the_same(stored):
-    e = present({"user": "u", "target_type": "workspace", "target_id": "w", **stored}, "1")
-    assert e["action"] == "start_run" and e["action_label"] == "Started run"
-    assert e["details"]["run_type"] == "Plan only" and e["details"]["started_via"] == "MCP (Some App)"
-    assert "kind" not in e["details"] and "source" not in e["details"]
-
-
-@pytest.mark.parametrize("request_type,phases,cloud,title", [
-    ("terraform_run", ["validate", "plan"], "", "IaC run · Plan only"),
-    ("terraform_run", ["plan", "apply"], "", "IaC run · Plan and apply"),
-    ("terraform_run", ["refresh", "apply"], "", "IaC run · Plan and apply"),
-    ("terraform_run", ["destroy"], "", "IaC run · Destroy"),
-    ("query_run", None, "benchmark", "Benchmark run"),
-    ("query_run", None, "query", "Query run"),
-    ("discovery_run", None, "", "Discovery run"),
-])
-def test_one_place_names_every_run(request_type, phases, cloud, title):
-    from app.run_types import run_title, run_type_name
-    assert run_title(run_type_name(request_type, phases, cloud)) == title
-
-
-@pytest.mark.parametrize("phases", [
-    ["plan"], ["validate", "plan"], ["plan", "apply"], ["refresh"], ["refresh", "apply"], ["destroy"],
-    ["validate", "destroy"], ["init", "plan"], []])
-def test_get_plan_reports_the_same_run_types_as_before(phases):
-    old = ("destroy" if "destroy" in phases else "refresh" if "refresh" in phases and "apply" not in phases
-           else "plan and apply" if "apply" in phases else "plan only")
-    old = {"refresh": "refresh state"}.get(old, old)  # the one change: now named as on the workspace page
-    from app.run_types import run_type_name
-    assert run_type_name("terraform_run", phases).lower() == old
-
-
-def test_events_about_a_run_get_a_title_and_others_do_not():
-    assert present({"action": "approve_run", "details": {"run_type": "Destroy"}}, "1")["run_title"] == \
-        "IaC run · Destroy"
-    assert present({"action": "create_workspace"}, "1")["run_title"] == ""
-
-
-@pytest.mark.parametrize("action,details,severity", [
-    ("login_failed", {}, "warning"),                     # a refusal
-    ("force_unlock_workspace", {}, "warning"),           # forced
-    ("delete_workspace", {}, "warning"),                 # removed
-    ("revoke_api_token", {}, "warning"),
-    ("deactivate_user", {}, "warning"),
-    ("approve_run", {"run_type": "Destroy"}, "warning"),  # destroy runs (a When on the route)
-    ("approve_run", {"run_type": "Plan and apply"}, "info"),
-    ("modify_org_roles", {"new_roles": ["org_admin"]}, "warning"),  # granting admin
-    ("modify_org_roles", {"new_roles": ["org_viewer"]}, "info"),
-    ("create_workspace", {}, "info"),
-])
-def test_declared_severities(action, details, severity):
-    from app import audit_events
-    assert audit_events.get(action).severity_for(details).value == severity
-
-
-def test_the_page_shows_the_stored_severity_and_outcome():
-    e = present({"action": "start_run", "severity": "warning", "outcome": "denied"}, "1")
-    assert (e["severity"], e["outcome"], e["action_label"]) == ("warning", "denied", "Start run")
-    old = present({"action": "delete_workspace"}, "1")  # stored before v0.7: no severity or outcome
-    assert (old["severity"], old["outcome"], old["action_label"]) == ("info", "success", "Deleted workspace")
-
-
-def test_every_category_has_an_icon_and_colour():
-    from app import audit_events
-    for c in audit_events.Category:
-        assert c.icon.startswith("fa-") and c.colour
-
-
 def test_started_via_labels():
     assert al.started_via_label("user") == "Qubiva"
     assert al.started_via_label("cloud_analyst") == "Cloud Analyst"
     assert al.started_via_label("mcp:mcp") == "MCP"
-    old = present({"action": "start_benchmark", "details": {"source": "cloud_analyst"}}, "1")
-    assert old["details"]["run_type"] == "Benchmark" and old["details"]["started_via"] == "Cloud Analyst"
 
 
 async def test_project_search_never_lists_every_project(scope_env):

@@ -300,6 +300,28 @@ Permissions the scanning credentials need: [docs/cloud-permissions.md](docs/clou
 
 ---
 
+## Network Access
+
+Qubiva needs **no inbound access from the internet**. The web UI loads nothing from outside: every script, stylesheet and font is served by Qubiva itself, so it works on isolated networks.
+
+What reaches out from your cluster:
+
+| Component | Connects to | When |
+|---|---|---|
+| Discovery and benchmark runners | Your cloud providers' APIs | Every discovery, query and benchmark |
+| | GitHub releases (query and compliance engines), the plugin registry, GitHub (benchmark mods) | When a runner starts, unless already present |
+| IaC runner | Your cloud providers' APIs, your Git host | Every run |
+| | GitHub / releases.hashicorp.com (OpenTofu or Terraform), the provider registry (`tofu init`) | Every run |
+| | GitHub (conftest) | When an org policy repository is set |
+| AI Gateway (optional) | Your LLM provider's API | Cloud Analyst and MCP queries |
+| Email (optional) | Your SMTP server | Notifications and password resets |
+| GitHub App (optional) | api.github.com | Repository access and check runs |
+| Installation | The container registry (ghcr.io/qubiva), or your mirror | Pulling images |
+
+Inbound connections are needed only for optional webhooks: GitHub (pushes and pull requests) and cloud alert forwarding must be able to reach Qubiva's URL.
+
+---
+
 ## Configuration
 
 Qubiva uses a layered configuration system:

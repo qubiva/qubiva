@@ -153,7 +153,6 @@ class Event:
     label        only when the generic name is wrong ("delete_workspace" reads
                  "Deleted workspace" without one)
     when         When conditions that raise the severity
-    legacy       a name found in stored history but no longer written
     """
     name: str
     category: Category
@@ -162,7 +161,6 @@ class Event:
     org_level: bool = False
     label: Optional[str] = None
     when: Tuple[When, ...] = field(default_factory=tuple)
-    legacy: bool = False
 
     def __post_init__(self):
         if not isinstance(self.category, Category):
@@ -216,11 +214,3 @@ def names_in(category_key: str) -> List[str]:
 
 def category(key: str) -> Category:
     return Category.from_key(key)
-
-
-# ---- names in stored history that nothing writes any more ---------------------------
-# Kept so older entries still read correctly and fall in the right category.
-Event("start_plan", Category.RUNS, Severity.INFO, "workspace", legacy=True)           # now start_run
-Event("start_benchmark", Category.RUNS, Severity.INFO, "cloud_account", legacy=True)  # now start_run
-Event("update_project", Category.CONFIGURATION, Severity.INFO, "project", legacy=True)  # now one event per change
-Event("mcp_tool_call", Category.AI, Severity.INFO, "mcp_tool", label="MCP tool call", legacy=True)  # now ai_tool_call
