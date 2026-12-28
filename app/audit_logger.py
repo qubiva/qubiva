@@ -93,28 +93,6 @@ def started_via_label(source: str) -> str:
     return label
 
 
-def _normalise(event: dict) -> dict:
-    """Show run starts written by older code (start_plan, start_benchmark, or start_run
-    with kind/source) exactly like current ones."""
-    action = event.get("action", "")
-    if action not in ("start_run", "start_plan", "start_benchmark"):
-        return event
-    d = dict(event.get("details") or {})
-    if "run_type" not in d:
-        if action == "start_plan":
-            d["run_type"] = "Plan only"
-        elif action == "start_benchmark":
-            d["run_type"] = "Benchmark"
-        else:
-            kind = d.pop("kind", "")
-            request_type = {"terraform": "terraform_run", "discovery": "discovery_run"}.get(kind, "query_run")
-            d["run_type"] = run_type_label(request_type, d.get("phases"), kind)
-    d.pop("kind", None)
-    if "source" in d:
-        d.setdefault("started_via", started_via_label(d.pop("source")))
-    return {**event, "action": "start_run", "details": d}
-
-
 def client_ip(request) -> str:
     """The caller's address: the first X-Forwarded-For hop (set by the ingress), else the socket peer."""
     if request is None:
@@ -187,11 +165,10 @@ def build_selector(projects: Optional[List[str]] = None, include_org: bool = Tru
 
 def present(event: dict, ts_ns: str) -> dict:
     """An event as the page shows it."""
-    event = _normalise(event)
     action = event.get("action", "")
     project = event.get("project_name") or ""
-    outcome = event.get("outcome") or audit_events.Outcome.SUCCESS.value  # not stored before v0.7
-    severity = event.get("severity") or audit_events.Severity.INFO.value
+    outcome = event.get("outcome", "")
+    severity = event.get("severity", "")
     # a refused or failed attempt did not happen, so it is named, not told in the past tense
     label = action_label(action) if outcome == audit_events.Outcome.SUCCESS.value else _humanise(action)
     category = audit_events.category(category_of(action))
@@ -309,7 +286,7 @@ class AuditLogger:
             "action": action,
             "target_type": target_type,
             "project": project_name or "_org",
-            # stored so the page can filter on them (events recorded before v0.7 have neither)
+            # stored as labels too, so the page can filter on them
             "severity": severity.value,
             "outcome": outcome.value,
         }
@@ -381,17 +358,11 @@ class AuditLogger:
             raise RuntimeError(f"Loki query failed ({resp.status_code}): {resp.text[:200]}")
         rows = []
         for stream in resp.json().get("data", {}).get("result", []):
-            labels = stream.get("stream") or {}
             for ts, line in stream.get("values", []):
                 try:
-                    event = json.loads(line)
+                    rows.append((int(ts), json.loads(line)))
                 except (ValueError, TypeError):
-                    event = {"action": "", "details": {"raw": line}}
-                # entries stored before severity/outcome were written into the line carry them as labels
-                for key in ("severity", "outcome"):
-                    if key not in event and labels.get(key):
-                        event[key] = labels[key]
-                rows.append((int(ts), event))
+                    rows.append((int(ts), {"action": "", "details": {"raw": line}}))
         rows.sort(key=lambda r: r[0], reverse=True)
         return rows
 
