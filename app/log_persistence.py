@@ -187,7 +187,7 @@ class LogPersistenceService:
         try:
             client = self._get_client()
             end_ns = int(datetime.now(timezone.utc).timestamp() * 1e9)
-            for days_back in (7, 30, 91, 400):
+            for days_back in (7, 30, 91):  # Loki refuses one query longer than 93 days
                 start_ns = end_ns - int(days_back * 86400 * 1e9)
                 try:
                     page = await self._query_page(client, request_id, start_ns, end_ns)
