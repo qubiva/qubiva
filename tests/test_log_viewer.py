@@ -1,0 +1,221 @@
+"""Log viewer stream: finished runs are sent once (all phases, correct headings),
+live two-phase runs never repeat lines, stored logs are read completely and sent in chunks."""
+import pytest
+
+import app.log_streamer as ls
+from app.log_persistence import LogPersistenceService
+from app.log_streamer import CloudWatchLogStreamer, FINISHED_STATES
+
+
+class FakeSocket:
+    def __init__(self):
+        self.messages, self.closed = [], None
+
+    async def send_text(self, text):
+        self.messages.append(text)
+
+    async def close(self, code=1000):
+        self.closed = code
+
+    def lines(self):
+        return [line for m in self.messages for line in m.split("\n")]
+
+    def content(self):
+        return [line for line in self.lines() if not line.startswith("Qubiva: >")]
+
+
+class FakeDb:
+    def __init__(self, doc):
+        self.doc = doc
+
+    async def find_document(self, collection, query):
+        return self.doc
+
+
+class FakeStore:
+    """Stands in for LogPersistenceService.query_log_blocks."""
+    def __init__(self, blocks):
+        self.blocks = blocks
+
+    async def query_log_blocks(self, request_id):
+        return [{"phase": b["phase"], "lines": list(b["lines"])} for b in self.blocks]
+
+
+PLAN = [f"plan line {i}" for i in range(3)]
+APPLY = [f"apply line {i}" for i in range(4)]
+
+
+def streamer(doc, blocks):
+    s = CloudWatchLogStreamer(FakeDb(doc), FakeStore(blocks))
+
+    async def no_k8s():
+        raise AssertionError("a finished run must not touch Kubernetes")
+    s._ensure_k8s_client = no_k8s
+    return s
+
+
+@pytest.mark.parametrize("state", sorted(FINISHED_STATES))
+async def test_finished_runs_send_the_stored_log_once_and_never_a_pod(state):
+    doc = {"state": state, "plan_logs": "iac-x:iac-runner", "logs": "iac-x-a:iac-runner"}
+    ws = FakeSocket()
+    await streamer(doc, [{"phase": "plan", "lines": PLAN}, {"phase": "apply", "lines": APPLY}]).stream_logs(ws, "r1")
+    assert ws.content() == PLAN + APPLY            # every line exactly once, in order
+    assert ws.closed == 1000
+    info = [x for x in ws.lines() if x.startswith("Qubiva: >")]
+    assert info[0].endswith("--- Plan phase ---") and info[1].endswith("--- Apply phase ---")
+    assert ws.lines().index(info[1]) == 1 + len(PLAN) + 0  # apply heading right after the plan lines
+    assert info[-1] == f"Qubiva: > Run {state}."
+
+
+async def test_single_phase_and_old_unlabelled_runs_get_no_headings():
+    for blocks in ([{"phase": "plan", "lines": PLAN}], [{"phase": None, "lines": PLAN + APPLY}]):
+        ws = FakeSocket()
+        await streamer({"state": "completed"}, blocks).stream_logs(ws, "r1")
+        assert [x for x in ws.lines() if x.startswith("Qubiva: >")] == ["Qubiva: > Run completed."]
+
+
+async def test_nothing_stored_says_so():
+    ws = FakeSocket()
+    await streamer({"state": "completed"}, []).stream_logs(ws, "r1")
+    assert "No stored logs" in ws.lines()[0] and ws.closed == 1000
+
+
+async def test_stored_lines_are_sent_in_chunks_not_one_message_per_line():
+    many = [f"line {i}" for i in range(1234)]
+    ws = FakeSocket()
+    await streamer({"state": "benchmark failed"}, [{"phase": None, "lines": many}]).stream_logs(ws, "r1")
+    assert ws.content() == many
+    assert len(ws.messages) == 3 + 1  # 500 + 500 + 234 lines, then "Run benchmark failed."
+
+
+async def test_skip_lines_never_resends_what_the_viewer_already_has():
+    # live two-phase: the plan (3 lines) was replayed, then the apply pod vanished
+    ws = FakeSocket()
+    s = streamer({"state": "in progress"}, [{"phase": "plan", "lines": PLAN}, {"phase": "apply", "lines": APPLY}])
+    sent = await s._stream_persisted_logs(ws, "r1", skip_lines=len(PLAN))
+    assert ws.content() == APPLY and sent == len(APPLY)
+    assert not any("Plan phase" in x for x in ws.lines())
+
+
+async def test_older_bytes_repr_blobs_are_unpacked():
+    ws = FakeSocket()
+    await streamer({"state": "completed"}, [{"phase": None, "lines": ["b'one\\ntwo\\n'", "three"]}]).stream_logs(ws, "r1")
+    assert ws.content() == ["one", "two", "three"]
+
+
+async def test_partial_logs_fallback_when_loki_has_nothing():
+    s = CloudWatchLogStreamer(FakeDb({"state": "completed", "partial_logs": "a\nb\n"}), FakeStore([]))
+    ws = FakeSocket()
+    await s.stream_logs(ws, "r1")
+    assert ws.content() == ["a", "b"]
+
+
+async def test_full_logs_of_a_finished_run_come_from_storage_with_all_phases():
+    s = streamer({"state": "completed", "logs": "iac-x-a:iac-runner"},
+                 [{"phase": "plan", "lines": PLAN}, {"phase": "apply", "lines": APPLY}])
+    assert (await s.get_full_logs("r1")).split("\n") == PLAN + APPLY
+
+
+# --- waiting for the container before following its log ---------------------------
+
+class _NS:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def _pod(state, phase="Pending", name="iac-runner"):
+    s = {"running": None, "terminated": None, "waiting": None}
+    if state == "running":
+        s["running"] = _NS()
+    elif state == "terminated":
+        s["terminated"] = _NS()
+    else:
+        s["waiting"] = _NS(reason=state)
+    return _NS(status=_NS(phase=phase, container_statuses=[_NS(name=name, state=_NS(**s))]))
+
+
+class FakeV1:
+    def __init__(self, sequence):
+        self.sequence, self.calls = list(sequence), 0
+
+    async def read_namespaced_pod(self, name, namespace):
+        self.calls += 1
+        return self.sequence[min(self.calls - 1, len(self.sequence) - 1)]
+
+
+async def test_follow_waits_while_the_container_is_still_being_created():
+    v1 = FakeV1([_pod("ContainerCreating"), _pod("ContainerCreating"), _pod("running", "Running")])
+    ws = FakeSocket()
+    await CloudWatchLogStreamer(FakeDb({}), None)._wait_for_container(v1, "p", "iac-runner", ws, interval=0)
+    assert v1.calls == 3
+    assert ws.lines() == ["Qubiva: > Waiting for the runner to start..."]  # said once
+
+
+@pytest.mark.parametrize("pod", [_pod("running", "Running"), _pod("terminated", "Succeeded"), _pod("ErrImagePull")])
+async def test_follow_starts_at_once_when_running_finished_or_stuck(pod):
+    v1 = FakeV1([pod])
+    ws = FakeSocket()
+    await CloudWatchLogStreamer(FakeDb({}), None)._wait_for_container(v1, "p", "iac-runner", ws, interval=0)
+    assert v1.calls == 1 and ws.messages == []
+
+
+async def test_follow_wait_gives_up_after_the_timeout():
+    v1 = FakeV1([_pod("ContainerCreating")])
+    ws = FakeSocket()
+    await CloudWatchLogStreamer(FakeDb({}), None)._wait_for_container(v1, "p", None, ws, timeout=0, interval=0)
+    assert v1.calls == 1
+
+
+# --- Loki reads -------------------------------------------------------------------
+
+class FakeLoki:
+    """query_range in pages: honours start and limit like Loki does."""
+    def __init__(self, entries):
+        self.entries, self.calls = entries, 0  # [(ts, line, phase)]
+
+    async def get(self, url, params):
+        self.calls += 1
+        start, limit = int(params["start"]), int(params["limit"])
+        rows = [e for e in self.entries if e[0] >= start][:limit]
+        streams = {}
+        for ts, line, phase in rows:
+            streams.setdefault(phase, []).append([str(ts), line])
+        result = [{"stream": ({"phase": p} if p else {}), "values": v} for p, v in streams.items()]
+
+        class R:
+            status_code = 200
+
+            def json(self_inner):
+                return {"data": {"result": result}}
+        return R()
+
+
+async def test_long_logs_are_read_page_by_page_and_grouped_by_phase(monkeypatch):
+    now_ns = 1_900_000_000 * 10**9
+    entries = [(now_ns - 10**9 + i, f"p{i}", "plan") for i in range(7000)]
+    entries += [(now_ns - 10**8 + i, f"a{i}", "apply") for i in range(3000)]
+    svc = LogPersistenceService.__new__(LogPersistenceService)
+    svc.loki_url = "http://loki"
+    loki = FakeLoki(entries)
+    svc._get_client = lambda: loki
+
+    class FixedNow:
+        @staticmethod
+        def now(tz=None):
+            from datetime import datetime, timezone
+            return datetime.fromtimestamp(now_ns / 1e9, timezone.utc)
+    import app.log_persistence as lp
+    monkeypatch.setattr(lp, "datetime", FixedNow)
+
+    blocks = await svc.query_log_blocks("r1")
+    assert [b["phase"] for b in blocks] == ["plan", "apply"]
+    assert len(blocks[0]["lines"]) == 7000 and len(blocks[1]["lines"]) == 3000
+    assert blocks[0]["lines"][-1] == "p6999" and blocks[1]["lines"][0] == "a0"
+    assert loki.calls >= 3  # more than one page
+    assert (await svc.query_logs("r1")).count("\n") == 9999
+
+
+def test_ls_module_exports_the_finished_states_the_page_uses():
+    page_states = {'completed', 'benchmark succeeded', 'benchmark failed', 'execution failed', 'failed',
+                   'timed out', 'cancelled', 'rejected', 'approval_timed_out'}
+    assert ls.FINISHED_STATES == page_states
