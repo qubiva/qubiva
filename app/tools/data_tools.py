@@ -91,9 +91,7 @@ async def _get_inventory_summary(ctx: ToolContext, args: dict):
         "by_type": summary.get("by_type", {}),
         "by_region": summary.get("by_region", {}),
         "tagging": summary.get("tagging", {}),
-        "total_cost": summary.get("total_cost", 0),
-        "currency": summary.get("currency", "USD"),
-        "cost_status": summary.get("cost_status"),
+        **_cost_fields(summary),
         "skipped_resource_types": summary.get("skipped_resource_types", []),
         "note": STALE_NOTE,
         "url": ctx.link(account_path(project, acct)),
@@ -163,6 +161,35 @@ async def _find_resources(ctx: ToolContext, args: dict):
     }
 
 
+def _cost_fields(summary: dict) -> dict:
+    """total_cost is null, with the reason, when the discovery has no cost data (no cost
+    source for the cloud, e.g. GCP, or the cost query failed); a genuine zero stays 0."""
+    reason = summary.get("cost_status")
+    return {
+        "total_cost": None if reason else summary.get("total_cost", 0),
+        "currency": summary.get("currency", "USD"),
+        "cost_status": reason,
+        **({"cost_unavailable_reason": reason} if reason else {}),
+    }
+
+
+def _insights(done: list, with_cost: list):
+    """Trends and anomalies. Cost ones use only discoveries with cost data; resource ones use all."""
+    if len(done) < 2:
+        return None
+    from app.discovery_analyzer import DiscoveryAnalyzer
+    everything = DiscoveryAnalyzer(done).get_insights()
+    costed = DiscoveryAnalyzer(with_cost).get_insights() if len(with_cost) >= 2 else {}
+    trends = dict(everything.get("trends") or {})
+    trends["cost"] = (costed.get("trends") or {}).get("cost")
+    anomalies = dict(everything.get("anomalies") or {})
+    anomalies["cost_anomalies"] = (costed.get("anomalies") or {}).get("cost_anomalies", [])
+    out = {"trends": trends, "anomalies": anomalies}
+    if len(with_cost) == len(done):
+        out["recommendations"] = everything.get("recommendations")
+    return out
+
+
 @tool(
     "get_costs",
     "Cloud costs for an account from the latest discovery: total, cost by service, "
@@ -184,22 +211,19 @@ async def _get_costs(ctx: ToolContext, args: dict):
         project_name=project, cloud_platform=acct["platform"], account_id=acct["account_id"],
         request_tracker=ctx.request_tracker, limit=10,
     )
-    trend = [{"discovered_at": h.get("discovered_at"), "total_cost": h.get("total_cost")}
-             for h in history if h.get("status") == "success"]
-    insights = None
-    if len(history) >= 2:
-        from app.discovery_analyzer import DiscoveryAnalyzer
-        full = DiscoveryAnalyzer(history).get_insights()
-        insights = {k: full.get(k) for k in ("trends", "anomalies", "recommendations") if k in full}
+    done = [h for h in history if h.get("status") == "success"]
+    with_cost = [h for h in done if h.get("cost_available", True)]
+    # only discoveries that had cost data: a missing cost is not a $0 cost
+    trend = [{"discovered_at": h.get("discovered_at"), "total_cost": h.get("total_cost")} for h in with_cost]
+    fields = _cost_fields(summary)
     return {
         "account_id": acct["account_id"],
         "discovered_at": data.get("discovered_at"),
-        "total_cost": summary.get("total_cost", 0),
-        "currency": summary.get("currency", "USD"),
-        "cost_status": summary.get("cost_status"),
-        "by_service": summary.get("by_service_cost", {}),
+        **fields,
+        "by_service": None if fields["total_cost"] is None else summary.get("by_service_cost", {}),
         "trend": trend,
-        "insights": insights,
+        "trend_excluded": len(done) - len(with_cost) or None,
+        "insights": _insights(done, with_cost),
         "note": STALE_NOTE,
         "url": ctx.link(account_path(project, acct)),
     }

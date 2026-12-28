@@ -73,6 +73,9 @@ class DiscoveryDashboard:
                         "discovered_at": discovered_at,
                         "total_resources": summary.get("total_resources", 0),
                         "total_cost": summary.get("total_cost", 0.0),
+                        # False when this discovery has no cost data (no source, or the query failed):
+                        # its total_cost of 0 is then not a real cost
+                        "cost_available": summary.get("cost_available", True),
                         "status": "success"
                     })
                 except Exception as e:
@@ -82,6 +85,7 @@ class DiscoveryDashboard:
                         "discovered_at": discovered_at,
                         "total_resources": 0,
                         "total_cost": 0.0,
+                        "cost_available": False,
                         "status": "incomplete"
                     })
 
@@ -113,14 +117,18 @@ class DiscoveryDashboard:
             discovery_data = json.load(f)
 
         resources = discovery_data.get('resources', {}).get('rows', [])
-        costs = discovery_data.get('costs', {}).get('rows', [])
+        costs_section = discovery_data.get('costs', {}) or {}
+        costs = costs_section.get('rows', [])
 
         total_resources = len(resources)
         total_cost = sum(float(c.get('total_cost', 0)) for c in costs)
 
         return {
             "total_resources": total_resources,
-            "total_cost": round(total_cost, 2)
+            "total_cost": round(total_cost, 2),
+            # the runner writes a note (no cost source, e.g. GCP) or an error (query failed)
+            # instead of cost rows; no rows without either is a genuine zero
+            "cost_available": not (costs_section.get('note') or costs_section.get('error')),
         }
 
     async def get_full_discovery_data(

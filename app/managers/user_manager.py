@@ -1,7 +1,7 @@
 import logging
 import bcrypt
 import jwt
-import random
+import secrets
 import string
 import threading
 from typing import List, Tuple
@@ -57,7 +57,9 @@ class UserManager(ManagerBase):
             # Step 2: Create users after validation
             for user in users:
                 username = user.get('username')
-                password = user.get('password') or ''.join(random.choices(string.ascii_letters + string.digits, k=12))
+                # secrets, not random: a generated password must not be predictable
+                password = user.get('password') or ''.join(
+                    secrets.choice(string.ascii_letters + string.digits) for _ in range(16))
                 hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
                 # Check if the user already exists

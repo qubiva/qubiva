@@ -15,7 +15,7 @@ results, alerts and Terraform/OpenTofu runs — with **your** Qubiva permissions
 ## What you can ask
 
 - "What's in our AWS account by type and region, and what isn't tagged?"
-- "What does the GCP project cost by service, and is the cost going up?"
+- "What does the AWS account cost by service, and is the cost going up?"
 - "Which CIS controls fail in prod, and on which resources?"
 - "Run the public-access benchmark on the staging account and tell me when it's done."
 - "Plan workspace `network-prod` and tell me what would change."
