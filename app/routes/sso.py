@@ -12,10 +12,11 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 
+from app.audit_events import Category, Event, Severity
+from app.auditing import audit, audited
 from app.deps import (
     project_manager,
     sso_manager,
-    audit_logger,
     templates,
     get_app_base_url,
 )
@@ -48,13 +49,14 @@ async def get_sso_config(
 
 @router.put("/api/v1/org/sso/config")
 @permissions(["org_admin"])
+@audited("update_sso_config", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="sso",
+         org_level=True, target=lambda kw: "org_sso_config")
 async def update_sso_config(
     sso_config: Models.SSOConfigUpdate,
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
 ):
     """Update or create SSO configuration."""
-    username = user.get("username", "unknown")
     success, message = await project_manager.update_sso_config(
         enabled=sso_config.enabled,
         saml_idp_metadata_url=sso_config.saml_idp_metadata_url,
@@ -71,10 +73,7 @@ async def update_sso_config(
     )
 
     if success:
-        await audit_logger.log_event(
-            "update_sso_config", username, "sso", "org_sso_config",
-            details={"enabled": sso_config.enabled}
-        )
+        audit.note(enabled=sso_config.enabled)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -82,18 +81,16 @@ async def update_sso_config(
 
 @router.delete("/api/v1/org/sso/config")
 @permissions(["org_admin"])
+@audited("delete_sso_config", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="sso",
+         org_level=True, target=lambda kw: "org_sso_config")
 async def delete_sso_config(
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
 ):
     """Delete SSO configuration."""
-    username = user.get("username", "unknown")
     success, message = await project_manager.delete_sso_config()
 
     if success:
-        await audit_logger.log_event(
-            "delete_sso_config", username, "sso", "org_sso_config"
-        )
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -238,6 +235,8 @@ async def debug_sso_config(
 
 @router.post("/api/v1/org/sso/reparse-metadata")
 @permissions(["org_admin"])
+@audited("reparse_sso_metadata", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="sso",
+         org_level=True, label="Re-read SSO metadata", target=lambda kw: "org_sso_config")
 async def reparse_metadata(
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
@@ -281,6 +280,7 @@ async def reparse_metadata(
         )
 
         if update_result['modified_count'] > 0:
+            audit.note(metadata_url=metadata_url)
             return {
                 "success": True,
                 "message": "Metadata re-parsed and SSO configuration updated successfully",
@@ -292,6 +292,7 @@ async def reparse_metadata(
                 }
             }
         else:
+            audit.skip()  # nothing changed
             return {
                 "success": False,
                 "message": "Metadata parsed but no changes were made to database"
@@ -305,7 +306,19 @@ async def reparse_metadata(
         raise HTTPException(status_code=500, detail=f"Failed to re-parse metadata: {str(e)}")
 
 
+def _sso_failed(request: Request, email: str, reason: str):
+    """Record this SSO sign-in as failed (the page answers 401/403)."""
+    audit.user(email or "unknown")
+    audit.target(email)
+    audit.event("login_failed", method="sso", reason=reason)
+
+
 @router.post("/api/v1/sso/acs")
+@audited("login", category=Category.SIGN_IN, severity=Severity.INFO, target_type="user", org_level=True,
+         label="Signed in",
+         also=(
+             Event("login_failed", Category.SIGN_IN, Severity.WARNING, "user", org_level=True, label="Failed sign-in"),
+         ))
 async def handle_sso_callback(request: Request, response: Response):
     """
     SAML Assertion Consumer Service (ACS) endpoint.
@@ -369,6 +382,7 @@ async def handle_sso_callback(request: Request, response: Response):
 
         if not success:
             logger.warning(f"SSO authentication failed: {message}")
+            _sso_failed(request, "", "the identity provider's response was not accepted")
             return templates.TemplateResponse(
                 "login.html",
                 {
@@ -389,6 +403,7 @@ async def handle_sso_callback(request: Request, response: Response):
             # Existing user - check if auth method matches
             if existing_user.get('auth_method') != 'sso':
                 logger.warning(f"User {email} exists as local user, blocking SSO login")
+                _sso_failed(request, email, "account uses password sign-in")
                 return templates.TemplateResponse(
                     "login.html",
                     {
@@ -402,6 +417,7 @@ async def handle_sso_callback(request: Request, response: Response):
             # Check if user is deactivated
             if not existing_user.get('active', True):
                 logger.warning(f"Deactivated SSO user {email} attempted login")
+                _sso_failed(request, email, "account deactivated")
                 return templates.TemplateResponse(
                     "login.html",
                     {
@@ -419,6 +435,7 @@ async def handle_sso_callback(request: Request, response: Response):
             # New user - auto-provision if enabled
             if not sso_config.get('auto_provision', True):
                 logger.warning(f"Auto-provisioning disabled, blocking new SSO user: {email}")
+                _sso_failed(request, email, "account not provisioned")
                 return templates.TemplateResponse(
                     "login.html",
                     {
@@ -456,6 +473,9 @@ async def handle_sso_callback(request: Request, response: Response):
         )
 
         logger.info(f"SSO login successful for user: {email}")
+        audit.user(email)
+        audit.target(email)
+        audit.note(method="sso", new_account=not user_exists)
         return redirect_response
 
     except Exception as e:

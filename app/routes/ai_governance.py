@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
 
-from app.deps import ai_gateway_manager, audit_logger, project_manager, rbac
+from app.audit_events import Category, Severity
+from app.auditing import audited
+from app.deps import ai_gateway_manager, project_manager, rbac
 from app.auth_helpers import authenticate_http_user
 
 router = APIRouter(prefix="/api/v1/ai-governance", tags=["ai-governance"])
@@ -72,6 +74,8 @@ async def list_credentials(user: dict = Depends(authenticate_http_user)):
 
 
 @router.post("/credentials", status_code=201)
+@audited("store_llm_credential", category=Category.AI, severity=Severity.INFO, target_type="llm_credential",
+         org_level=True, target="body.name")
 async def store_credential(
     body: StoreCredentialRequest,
     user: dict = Depends(authenticate_http_user),
@@ -85,15 +89,14 @@ async def store_credential(
             credential_values=body.credential_values,
             acting_user=user["username"],
         )
-        await audit_logger.log_event(
-            "store_llm_credential", user["username"], "llm_credential", body.name
-        )
         return {"credential_id": credential_id, "name": body.name, "provider": body.provider}
     except RuntimeError as exc:
         raise _gateway_error(exc)
 
 
 @router.put("/credentials/{credential_id}")
+@audited("rotate_llm_credential", category=Category.AI, severity=Severity.INFO, target_type="llm_credential",
+         org_level=True, target="credential_id")
 async def rotate_credential(
     credential_id: str,
     body: RotateCredentialRequest,
@@ -107,9 +110,6 @@ async def rotate_credential(
             credential_values=body.credential_values,
             acting_user=user["username"],
         )
-        await audit_logger.log_event(
-            "rotate_llm_credential", user["username"], "llm_credential", credential_id
-        )
         return result
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -118,6 +118,8 @@ async def rotate_credential(
 
 
 @router.delete("/credentials/{credential_id}")
+@audited("delete_llm_credential", category=Category.AI, severity=Severity.WARNING, target_type="llm_credential",
+         org_level=True, target="credential_id")
 async def delete_credential(
     credential_id: str,
     user: dict = Depends(authenticate_http_user),
@@ -128,9 +130,6 @@ async def delete_credential(
         deleted = await ai_gateway_manager.delete_credential(credential_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="Credential not found")
-        await audit_logger.log_event(
-            "delete_llm_credential", user["username"], "llm_credential", credential_id
-        )
         return {"deleted": True}
     except HTTPException:
         raise
@@ -162,6 +161,8 @@ async def list_models(user: dict = Depends(authenticate_http_user)):
 
 
 @router.post("/models")
+@audited("add_ai_model", category=Category.AI, severity=Severity.INFO, target_type="ai_model", org_level=True,
+         target="body.model_name")
 async def add_model(
     body: AddModelRequest,
     user: dict = Depends(authenticate_http_user),
@@ -190,9 +191,6 @@ async def add_model(
                 params["model_info"] = body.model_info
             result = await ai_gateway_manager.add_model(params)
 
-        await audit_logger.log_event(
-            "add_ai_model", user["username"], "ai_model", body.model_name
-        )
         return result
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -201,6 +199,8 @@ async def add_model(
 
 
 @router.delete("/models/{model_id}")
+@audited("delete_ai_model", category=Category.AI, severity=Severity.WARNING, target_type="ai_model", org_level=True,
+         target="model_id")
 async def delete_model(
     model_id: str,
     user: dict = Depends(authenticate_http_user),
@@ -209,9 +209,6 @@ async def delete_model(
     _require_org_admin(user)
     try:
         result = await ai_gateway_manager.delete_model(model_id)
-        await audit_logger.log_event(
-            "delete_ai_model", user["username"], "ai_model", model_id
-        )
         return result
     except RuntimeError as exc:
         raise _gateway_error(exc)
@@ -255,6 +252,8 @@ async def list_keys(user: dict = Depends(authenticate_http_user)):
 
 
 @router.post("/keys")
+@audited("create_ai_key", category=Category.AI, severity=Severity.INFO, target_type="ai_key", org_level=True,
+         target=lambda kw: kw["body"].alias or "unnamed")
 async def create_key(
     body: CreateKeyRequest,
     user: dict = Depends(authenticate_http_user),
@@ -276,15 +275,14 @@ async def create_key(
             owner_username=body.owner_username,
             created_by=user["username"],
         )
-        await audit_logger.log_event(
-            "create_ai_key", user["username"], "ai_key", body.alias or "unnamed"
-        )
         return result
     except RuntimeError as exc:
         raise _gateway_error(exc)
 
 
 @router.patch("/keys/{key_id}")
+@audited("update_ai_key", category=Category.AI, severity=Severity.INFO, target_type="ai_key", org_level=True,
+         target="key_id")
 async def update_key(
     key_id: str,
     body: UpdateKeyRequest,
@@ -295,15 +293,14 @@ async def update_key(
     try:
         params = body.model_dump(exclude_none=True)
         result = await ai_gateway_manager.update_key(key_id, params)
-        await audit_logger.log_event(
-            "update_ai_key", user["username"], "ai_key", key_id
-        )
         return result
     except RuntimeError as exc:
         raise _gateway_error(exc)
 
 
 @router.delete("/keys/{key_id}")
+@audited("delete_ai_key", category=Category.AI, severity=Severity.WARNING, target_type="ai_key", org_level=True,
+         target="key_id")
 async def delete_key(
     key_id: str,
     user: dict = Depends(authenticate_http_user),
@@ -312,9 +309,6 @@ async def delete_key(
     _require_org_admin(user)
     try:
         result = await ai_gateway_manager.delete_key(key_id)
-        await audit_logger.log_event(
-            "delete_ai_key", user["username"], "ai_key", key_id
-        )
         return result
     except RuntimeError as exc:
         raise _gateway_error(exc)
@@ -356,6 +350,8 @@ async def list_project_keys(
 
 
 @router.post("/keys/project/{project_name}", status_code=201)
+@audited("create_ai_key", category=Category.AI, severity=Severity.INFO, target_type="ai_key", org_level=True,
+         target=lambda kw: kw["body"].alias or "unnamed")
 async def create_project_key(
     project_name: str,
     body: CreateKeyRequest,
@@ -373,9 +369,6 @@ async def create_project_key(
             owner_username=None,
             created_by=user["username"],
         )
-        await audit_logger.log_event(
-            "create_ai_key", user["username"], "ai_key", body.alias or "unnamed"
-        )
         return result
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -384,6 +377,8 @@ async def create_project_key(
 
 
 @router.delete("/keys/project/{project_name}/{key_id}")
+@audited("delete_ai_key", category=Category.AI, severity=Severity.WARNING, target_type="ai_key", org_level=True,
+         target="key_id")
 async def delete_project_key(
     project_name: str,
     key_id: str,
@@ -397,9 +392,6 @@ async def delete_project_key(
         if binding and binding.get("project_name") != project_name:
             raise HTTPException(status_code=403, detail="Key does not belong to this project")
         result = await ai_gateway_manager.delete_key(key_id)
-        await audit_logger.log_event(
-            "delete_ai_key", user["username"], "ai_key", key_id
-        )
         return result
     except HTTPException:
         raise
@@ -424,6 +416,8 @@ async def list_my_keys(user: dict = Depends(authenticate_http_user)):
 
 
 @router.post("/keys/mine", status_code=201)
+@audited("create_ai_key", category=Category.AI, severity=Severity.INFO, target_type="ai_key", org_level=True,
+         target=lambda kw: kw["body"].alias or "unnamed")
 async def create_my_key(
     body: CreateKeyRequest,
     user: dict = Depends(authenticate_http_user),
@@ -440,9 +434,6 @@ async def create_my_key(
             owner_username=username,
             created_by=username,
         )
-        await audit_logger.log_event(
-            "create_ai_key", username, "ai_key", body.alias or "unnamed"
-        )
         return result
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -451,6 +442,8 @@ async def create_my_key(
 
 
 @router.delete("/keys/mine/{key_id}")
+@audited("delete_ai_key", category=Category.AI, severity=Severity.WARNING, target_type="ai_key", org_level=True,
+         target="key_id")
 async def delete_my_key(
     key_id: str,
     user: dict = Depends(authenticate_http_user),
@@ -462,9 +455,6 @@ async def delete_my_key(
         if binding and binding.get("owner_username") != username:
             raise HTTPException(status_code=403, detail="Key does not belong to you")
         result = await ai_gateway_manager.delete_key(key_id)
-        await audit_logger.log_event(
-            "delete_ai_key", username, "ai_key", key_id
-        )
         return result
     except HTTPException:
         raise
@@ -477,6 +467,8 @@ async def delete_my_key(
 # ---------------------------------------------------------------------------
 
 @router.post("/keys/{key_id}/rotate", status_code=201)
+@audited("rotate_ai_key", category=Category.AI, severity=Severity.INFO, target_type="ai_key", org_level=True,
+         target="key_id")
 async def rotate_key(
     key_id: str,
     body: CreateKeyRequest,
@@ -523,7 +515,6 @@ async def rotate_key(
         )
         # Delete old key
         await ai_gateway_manager.delete_key(key_id)
-        await audit_logger.log_event("rotate_ai_key", username, "ai_key", key_id)
         return {"rotated": True, "new_key": new_key}
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

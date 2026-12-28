@@ -6,6 +6,7 @@ and the project is checked by run_tool() before the handler runs.
 
 import re
 
+from app.run_types import run_type_name
 from app.tools.registry import ToolContext, tool
 
 PROJECT_ARG = {
@@ -247,11 +248,12 @@ async def _get_project_members(ctx: ToolContext, args: dict):
 
 @tool(
     "get_audit_log",
-    "Query the audit trail to see who performed configuration "
-    "changes in Qubiva. Returns a log of mutations — who "
-    "created/updated/deleted projects, cloud accounts, credentials, "
-    "workspaces, users, and git repos. Filter by target type, "
-    "action, or user. At org scope you MUST pass project_name.",
+    "Query a project's audit trail: who started, approved, rejected or "
+    "stopped runs, changed members and roles, created or revoked service "
+    "tokens, and created/updated/deleted cloud accounts, credentials, "
+    "workspaces, schedules and git repos. Project admins only (the same "
+    "rule as the Audit Log page). Filter by target type, action, or user. "
+    "At org scope you MUST pass project_name.",
     {
         "type": "object",
         "properties": {
@@ -274,7 +276,7 @@ async def _get_project_members(ctx: ToolContext, args: dict):
             "days_back": {"type": "integer", "description": "How many days back to search (default 30, max 365)"},
         },
     },
-    permission=["project_get"],
+    permission=["project_audit_view"],  # same as the Audit Log page: project admins and org admins
     takes_project=True,
 )
 async def _get_audit_log(ctx: ToolContext, args: dict):
@@ -446,8 +448,7 @@ async def _get_plan(ctx: ToolContext, args: dict):
         "run_id": run.get("request_id"),
         "workspace_name": run.get("workspace_name"),
         "state": run.get("state"),
-        "run_type": "destroy" if "destroy" in phases else "refresh" if "refresh" in phases and "apply" not in phases
-                    else "plan and apply" if "apply" in phases else "plan only",
+        "run_type": run_type_name("terraform_run", phases).lower(),  # plan only, plan and apply, ...
         "phases": phases,
         "awaiting_approval": run.get("state") == "planned",
         "summary": summary,

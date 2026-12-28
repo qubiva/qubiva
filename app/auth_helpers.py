@@ -39,6 +39,7 @@ def _signed_in(request: Request, user: dict, claims: dict) -> dict:
     read_only = bool(claims.get("read_only"))
     if read_only and request.method not in READ_METHODS and request.url.path.rstrip("/") != "/mcp":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This API token is read-only.")
+    request.state.audit_user = user.get("username")  # for the audit safety net (app/auditing.py)
     return {
         "username": user.get("username"),
         "projects": user.get("projects", []),

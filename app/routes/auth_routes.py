@@ -10,6 +10,8 @@ from datetime import datetime
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse, JSONResponse
 
+from app.audit_events import Category, Event, Severity
+from app.auditing import audit, audited, not_audited
 from app.deps import (
     authenticator,
     project_manager,
@@ -67,11 +69,20 @@ async def reset_password(request: Request, response: Response):
 # ---- API routes ----
 
 @router.post("/api/v1/web-login")
+@audited("login", category=Category.SIGN_IN, severity=Severity.INFO, target_type="user", org_level=True,
+         label="Signed in",
+         also=(
+             Event("login_failed", Category.SIGN_IN, Severity.WARNING, "user", org_level=True, label="Failed sign-in"),
+         ))
 async def web_login(request: Request, credentials: Models.LoginData, response: Response):
     user = await authenticator.authenticate_user(
         credentials.username, credentials.password
     )
+    audit.user(credentials.username)
+    audit.target(credentials.username)
+    audit.note(method="password")
     if not user:
+        audit.event("login_failed")  # recorded although the answer is 401
         return JSONResponse(
             status_code=401, content={"message": "Invalid username or password"}
         )
@@ -139,6 +150,8 @@ async def list_api_tokens(user: dict = Depends(authenticate_http_user)):
 
 
 @router.post("/api/v1/api-tokens/generate")
+@audited("create_api_token", category=Category.TOKENS, severity=Severity.INFO, target_type="api_token",
+         org_level=True, target="request.token_name")
 async def generate_api_token(
     request: Models.GenerateTokenRequest, user: dict = Depends(authenticate_http_user)
 ):
@@ -156,12 +169,16 @@ async def generate_api_token(
     )
 
     if success:
+        # The token itself is never logged.
+        audit.note(read_only=bool(request.read_only), expiry_hours=expiry)
         return {"message": msg, "api_token": msg}  # Include token in success response
     else:
         raise HTTPException(status_code=400, detail=msg)  # Propagate error message
 
 
 @router.post("/api/v1/api-tokens/revoke")
+@audited("revoke_api_token", category=Category.TOKENS, severity=Severity.WARNING, target_type="api_token",
+         org_level=True, target="request.token_name")
 async def revoke_api_token(
     request: Models.RevokeTokenRequest, user: dict = Depends(authenticate_http_user)
 ):
@@ -177,13 +194,23 @@ async def revoke_api_token(
 
 
 @router.post("/api/v1/web-logout")
-def logout(response: Response):
+@audited("logout", category=Category.SIGN_IN, severity=Severity.INFO, target_type="user", org_level=True,
+         label="Signed out")
+async def logout(request: Request, session_token: str = Cookie(None, include_in_schema=False)):
+    payload = authenticator.get_token_payload(session_token) if session_token else None
+    username = (payload or {}).get("sub")
+    if username:
+        audit.user(username)
+        audit.target(username)
+    else:
+        audit.skip()  # no session: nobody signed out
     response = RedirectResponse(url="/login", status_code=303)
     response.delete_cookie("session_token")
     return response
 
 
 @router.post("/api/v1/session/renew")
+@not_audited("session renewal; the sign-in itself is recorded")
 async def renew_session(
     request: Request,
     response: Response,
@@ -299,9 +326,15 @@ async def get_session_info(
 # ---- Password reset ----
 
 @router.post("/api/v1/password/request-password-reset")
-async def request_password_reset(data: Models.PasswordResetRequest):
+@audited("password_reset_requested", category=Category.SIGN_IN, severity=Severity.INFO, target_type="user",
+         org_level=True, label="Requested a password reset", target="data.username")
+async def request_password_reset(request: Request, data: Models.PasswordResetRequest):
     # Check if user exists and is local (not SSO)
     user_exists, user_data = await project_manager.user_exists(data.username)
+
+    # Logged for every request (also unknown names): many requests can mean someone probing.
+    audit.user(data.username)
+    audit.note(known_user=bool(user_exists))
 
     if user_exists:
         # User exists - check if SSO
@@ -318,13 +351,19 @@ async def request_password_reset(data: Models.PasswordResetRequest):
 
 
 @router.post("/api/v1/password/submit-new-password")
+@audited("password_reset", category=Category.SIGN_IN, severity=Severity.INFO, target_type="user", org_level=True,
+         label="Reset password")
 async def submit_new_password(
+    request: Request,
     data: Models.PasswordResetSubmit
 ):
     success, message = await project_manager.reset_password(
         data.token, data.new_password
     )
     if success:
+        username = (authenticator.get_token_payload(data.token) or {}).get("sub", "")
+        audit.user(username)
+        audit.target(username)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)

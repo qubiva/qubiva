@@ -91,6 +91,7 @@ data:
   RELEASE_VERSION: {{ .Values.image.tag | quote }}
   LOG_RETENTION_DAYS_TERRAFORM: {{ .Values.env.LOG_RETENTION_DAYS_TERRAFORM | quote }}
   LOG_RETENTION_DAYS_DISCOVERY: {{ .Values.env.LOG_RETENTION_DAYS_DISCOVERY | quote }}
+  AUDIT_RETENTION_DAYS: {{ include "qubiva.auditRetentionDays" . | int | quote }}
 {{- if .Values.aiGateway.enabled }}
 ---
 apiVersion: v1

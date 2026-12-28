@@ -11,6 +11,9 @@ from typing import List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, JSONResponse
 
+from app.audit_events import Category, Severity
+from app.decorators import RUN_STARTED
+from app.auditing import audit, audited, not_audited
 from app.deps import project_manager
 from app.auth_helpers import authenticate_http_user
 from app.decorators import permissions
@@ -22,6 +25,8 @@ router = APIRouter()
 
 @router.post("/api/v1/org/github-app/setup")
 @permissions(["org_admin"])
+@audited("setup_github_app", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="github_app",
+         org_level=True, label="Registered GitHub App", target=lambda kw: str(kw["app_config"].get("app_id")))
 async def setup_github_app(
     app_config: dict = Body(...),
     user: dict = Depends(authenticate_http_user),
@@ -36,6 +41,8 @@ async def setup_github_app(
 
     success, message = await project_manager.setup_github_app(app_id, private_key, webhook_secret=webhook_secret)
     if success:
+        # Never the private key or webhook secret.
+        audit.note(webhook_secret_set=bool(webhook_secret))
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -43,6 +50,9 @@ async def setup_github_app(
 
 @router.post("/api/v1/org/github-app/installation")
 @permissions(["org_admin"])
+@audited("install_github_app", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="github_app",
+         org_level=True, label="Connected GitHub App installation",
+         target=lambda kw: str(kw["installation_data"].get("org_name")))
 async def store_installation(
     installation_data: dict = Body(...),
     user: dict = Depends(authenticate_http_user),
@@ -56,6 +66,7 @@ async def store_installation(
 
     success, message = await project_manager.store_installation_mapping(org_name, installation_id)
     if success:
+        audit.note(installation_id=installation_id)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -76,6 +87,7 @@ async def get_github_app_status(
 
 @router.post("/api/v1/org/github-app/{org_name}/repos")
 @permissions(["org_admin"])
+@not_audited("lists repositories; changes nothing")
 async def list_github_repos_via_app(
     org_name: str,
     user: dict = Depends(authenticate_http_user),
@@ -130,6 +142,8 @@ async def github_app_install_redirect(request: Request, slug: str = Query(..., d
 
 
 @router.get("/github/callback")
+@audited("install_github_app", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="github_app",
+         org_level=True, label="Connected GitHub App installation")
 async def github_app_callback(
     request: Request,
     installation_id: int = Query(..., description="GitHub Installation ID"),
@@ -151,6 +165,11 @@ async def github_app_callback(
         if not ok:
             return JSONResponse(status_code=400, content={"ok": False, "message": msg, "installation_id": installation_id, "owner": owner})
 
+        # Arrives from GitHub without a Qubiva session, so the actor is GitHub.
+        audit.user("github")  # arrives from GitHub without a Qubiva session
+        audit.target(str(owner))
+        audit.note(installation_id=installation_id, setup_action=setup_action)
+
         return JSONResponse(status_code=200, content={"ok": True, "message": f"GitHub App installed for {owner}", "installation_id": installation_id, "owner": owner})
 
     except Exception as e:
@@ -159,6 +178,8 @@ async def github_app_callback(
 
 @router.delete("/api/v1/org/github-app/delete")
 @permissions(["org_admin"])
+@audited("delete_github_app", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="github_app",
+         org_level=True, label="Removed GitHub App")
 async def delete_github_app_config(
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
@@ -212,6 +233,7 @@ def _verify_signature(secret: str, payload: bytes, signature_header: str) -> boo
 
 
 @router.post("/github/webhook")
+@audited(RUN_STARTED, recorded_elsewhere=True)  # runs it starts are written by webhook_dispatcher
 async def github_webhook(request: Request):
     """
     Receive and verify GitHub webhook events (push, pull_request).

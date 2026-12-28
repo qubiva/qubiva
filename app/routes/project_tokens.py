@@ -15,7 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth_helpers import authenticate_http_user
-from app.deps import ai_gateway_manager, audit_logger, rbac
+from app.audit_events import Category, Severity
+from app.auditing import audit, audited
+from app.deps import ai_gateway_manager, rbac
 from app.decorators import permissions
 
 router = APIRouter(prefix="/api/v1/projects/{project_name}/tokens", tags=["project-tokens"])
@@ -46,6 +48,8 @@ def _validate_expiry(days: int):
 
 @router.post("", status_code=201)
 @permissions(["project_token_create"])
+@audited("create_project_token", category=Category.TOKENS, severity=Severity.INFO, target_type="project_token",
+         label="Created service token", target="body.token_name")
 async def create_project_token(
     project_name: str,
     body: CreateProjectTokenRequest,
@@ -75,9 +79,7 @@ async def create_project_token(
             expiry_hours=body.expiry_days * 24,
             created_by=user["username"],
         )
-        await audit_logger.log_event(
-            "create_project_token", user["username"], "project_token", body.token_name,
-        )
+        audit.note(roles=body.roles, expiry_days=body.expiry_days)
         return result
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -102,6 +104,8 @@ async def list_project_tokens(
 
 @router.delete("/{token_id}")
 @permissions(["project_token_revoke"])
+@audited("revoke_project_token", category=Category.TOKENS, severity=Severity.WARNING, target_type="project_token",
+         label="Revoked service token", target="token_id")
 async def revoke_project_token(
     project_name: str,
     token_id: str,
@@ -113,9 +117,6 @@ async def revoke_project_token(
         revoked = await ai_gateway_manager.revoke_project_token(project_name, token_id)
         if not revoked:
             raise HTTPException(status_code=404, detail="Token not found or already revoked")
-        await audit_logger.log_event(
-            "revoke_project_token", user["username"], "project_token", token_id,
-        )
         return {"revoked": True}
     except HTTPException:
         raise

@@ -78,13 +78,6 @@ def visible_tools(read_only: bool) -> List[dict]:
     return tools
 
 
-def _summarise_args(args: Any) -> dict:
-    """Arguments for the audit log, shortened."""
-    if not isinstance(args, dict):
-        return {}
-    return {k: (v[:300] if isinstance(v, str) else v) for k, v in list(args.items())[:12]}
-
-
 class McpServer:
     def __init__(self, deps):
         self.deps = deps  # app.deps (or a test double)
@@ -142,27 +135,12 @@ class McpServer:
         spec = REGISTRY.get(name)
         if spec is None or not spec.listed:
             return {"error": f"Unknown tool: {name}"}
-        if read_only and spec.writes:
-            return {"error": "This API token is read-only, so it can't start runs. Use a token without "
-                             "the read-only option, or start the run in Qubiva."}
-        if name in SESSION_TOOLS:
+        if name in SESSION_TOOLS and not (read_only and spec.writes):
             problem = await self.ensure_query_session(ctx)
             if problem:
                 return problem
-        return await run_tool(ctx, name, arguments)
-
-    async def audit(self, ctx: ToolContext, name: str, arguments: Any, result: Any):
-        if not ctx.audit_logger:
-            return
-        project = arguments.get("project_name", "") if isinstance(arguments, dict) else ""
-        try:
-            await ctx.audit_logger.log_event(
-                "mcp_tool_call", ctx.user, "mcp_tool", name, project_name=project or "",
-                details={"client": ctx.source.split(":", 1)[-1], "args": _summarise_args(arguments),
-                         "ok": not (isinstance(result, dict) and result.get("error"))},
-            )
-        except Exception as e:
-            logger.warning("MCP audit failed: %s", e)
+        # run_tool checks the read-only token and records the call in the audit log
+        return await run_tool(ctx, name, arguments, read_only=read_only)
 
     async def handle(self, message: Any, user: dict, session_id: Optional[str], base_url: str,
                      user_agent: str = "") -> Tuple[Optional[dict], Optional[str]]:
@@ -211,7 +189,6 @@ class McpServer:
             client = (_clients.get(session_id or "") or (None,))[0] or (user_agent.split("/")[0][:60] or "unknown")
             ctx = self.context(user, client, base_url)
             result = await self.call_tool(ctx, name, arguments, read_only)
-            await self.audit(ctx, name, arguments, result)
             is_error = isinstance(result, dict) and bool(result.get("error"))
             content = {"content": [{"type": "text", "text": json.dumps(result, default=str)}], "isError": is_error}
             if isinstance(result, dict):

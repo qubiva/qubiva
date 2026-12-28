@@ -294,6 +294,20 @@ class WebhookDispatcher:
         await db_manager.insert_document("requests", request_doc)
         await request_tracker.broadcast_update(request_id, request_doc)
 
+        try:
+            from app.audit_logger import run_type_label
+            from app.decorators import RUN_STARTED
+            details = {"run_id": request_id, "run_type": run_type_label("terraform_run", phases),
+                       "started_via": "GitHub", "phases": phases, "trigger": trigger_source}
+            if pr_number:
+                details["pull_request"] = pr_number
+            if head_sha:
+                details["commit"] = head_sha[:12]
+            await RUN_STARTED.write(f"github:{triggered_by}" if triggered_by else "github", workspace_name,
+                                    project_name, details, target_type="workspace")
+        except Exception as e:
+            logger.warning("Could not audit webhook run %s: %s", request_id, e)
+
         # Create GitHub Check Run if we have a head SHA and can resolve the repo full name
         if head_sha:
             try:

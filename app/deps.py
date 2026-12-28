@@ -95,7 +95,7 @@ stats_provider = StatsProvider(
 discovery_manager = DiscoveryManager(db_manager, ConfigManager)
 discovery_dashboard = DiscoveryDashboard(db_manager, ConfigManager)
 
-audit_logger = AuditLogger(config_manager=ConfigManager)
+audit_logger = AuditLogger(config_manager=ConfigManager, db_manager=db_manager)
 
 # Cloud Analyst (AI chat) components
 schema_registry = CloudSchemaRegistry()

@@ -9,6 +9,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
+from app.auditing import not_audited
 from app.deps import (
     ai_gateway_manager,
     authenticator,
@@ -47,6 +48,7 @@ class ValidateTokenRequest(BaseModel):
 
 
 @router.post("/api/v1/internal/validate-token")
+@not_audited("checks a token for the AI gateway; changes nothing")
 async def validate_token(body: ValidateTokenRequest, request: Request):
     """
     Validate a Qubiva identity token against a LiteLLM virtual key.
@@ -241,6 +243,7 @@ async def _maybe_update_check_run(request_id: str, new_state: str, plan_output: 
 
 
 @router.post("/api/internal/v1/update_request_state/{request_id}")
+@not_audited("runner and service callback (internal API key); the run itself is audited")
 async def update_request_state(
     request_id: str,
     request: Models.UpdateStateRequest,
@@ -260,6 +263,7 @@ async def update_request_state(
 
 
 @router.post("/api/internal/v1/update_request_error_details/{request_id}")
+@not_audited("runner and service callback (internal API key); the run itself is audited")
 async def update_request_error_details(
     request_id: str,
     request: Models.UpdateErrorDetailsRequest,
@@ -298,6 +302,7 @@ class PlanArtifactUpload(BaseModel):
 
 
 @router.post("/api/internal/v1/requests/{request_id}/plan_artifact")
+@not_audited("runner and service callback (internal API key); the run itself is audited")
 async def upload_plan_artifact(
     request_id: str,
     body: PlanArtifactUpload,
@@ -351,6 +356,7 @@ class RunMetadataUpdate(BaseModel):
 
 
 @router.post("/api/internal/v1/requests/{request_id}/run_metadata")
+@not_audited("runner and service callback (internal API key); the run itself is audited")
 async def update_run_metadata(
     request_id: str,
     body: RunMetadataUpdate,
@@ -369,6 +375,7 @@ async def update_run_metadata(
 
 
 @router.post("/api/internal/v1/reload-config")
+@not_audited("reloads the deployment config from its ConfigMap (internal API key)")
 async def reload_config(
     user: dict = Depends(authenticate_http_user),
 ):

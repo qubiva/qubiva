@@ -18,10 +18,40 @@ from app.deps import (
     templates,
     get_scheduler,
 )
+from app.audit_events import DESTROY, Category, Event, Severity
 from app.managers.project_crud_manager import NOT_A_MEMBER
 from app.request_manager import RequestTracker
 
 logger = logging.getLogger("uvicorn.error")
+
+
+# Written by the run-start path every run goes through (UI, API, schedules), and
+# also by the GitHub webhook and the AI tools.
+RUN_STARTED = Event("start_run", Category.RUNS, Severity.INFO, when=(DESTROY,))
+SCHEDULE_CREATED = Event("create_schedule", Category.CONFIGURATION, Severity.INFO, "schedule")
+
+
+async def _audit_run_start(request_type: str, user: dict, details: Dict[str, Any], request_id: str):
+    from app.audit_logger import run_type_label, started_via_label
+    try:
+        if request_type == "terraform_run":
+            target_type, target_id = "workspace", details.get("workspace_name", "")
+            extra = {"phases": details.get("phases") or []}
+        else:
+            target_type, target_id = "cloud_account", details.get("cloud_account", "")
+            extra = {"cloud_platform": details.get("cloud_platform")}
+            if details.get("benchmark_id"):
+                extra["benchmark"] = details.get("benchmark_id")
+        if details.get("schedule_id"):
+            extra["schedule_id"] = details.get("schedule_id")
+        run_type = run_type_label(request_type, details.get("phases"), details.get("run_type") or "")
+        await RUN_STARTED.write(
+            user.get("username", ""), target_id or "", details.get("project_name") or "",
+            {"run_id": request_id, "run_type": run_type,
+             "started_via": started_via_label("schedule" if details.get("is_scheduled_run") else "user"), **extra},
+            target_type=target_type)
+    except Exception as e:
+        logger.warning("Could not audit run start %s: %s", request_id, e)
 
 
 def track_request(
@@ -66,6 +96,10 @@ def track_request(
 
             request_id = result
             kwargs["request_id"] = request_id
+
+            # Runs started by the Cloud Analyst or MCP are audited by their tool.
+            if not request.scope.get("qubiva_tool_run"):
+                await _audit_run_start(request_type, user, additional_details, request_id)
 
             # Return the request_id immediately
             response = {"status": "in progress", "request_id": request_id}
@@ -142,6 +176,13 @@ def schedulable_endpoint():
                         project_name=project_name,
                         username=username,
                     )
+                    kind = "discovery" if "/run_discovery" in path else (
+                        payload_dict.get("run_type") or "query")
+                    await SCHEDULE_CREATED.write(
+                        username, (result or {}).get("schedule_id", "") if isinstance(result, dict) else "",
+                        project_name, {"frequency": frequency, "kind": kind,
+                                       "cloud_account": payload_dict.get("cloud_account"),
+                                       "benchmark": payload_dict.get("benchmark_id")})
                     return {
                         "status": "success",
                         "message": "Schedule created successfully.",
@@ -165,6 +206,17 @@ def schedulable_endpoint():
         return wrapper
 
     return decorator
+
+
+async def _record_denied(func, kwargs, required_permissions):
+    """A refusal here happens before the route's @audited runs: record it as that
+    route's event, outcome denied, with the permissions it needs."""
+    from app.auditing import audit_mark, record_refusal
+    from app.audit_events import Outcome
+    mark = audit_mark(func)
+    if mark and mark.get("kind") == "audited":
+        await record_refusal(mark, kwargs, Outcome.DENIED, reason="Insufficient permissions",
+                             needs=list(required_permissions))
 
 
 def permissions(required_permissions: List[str]):
@@ -211,6 +263,7 @@ def permissions(required_permissions: List[str]):
                     [],
                 )
                 if not success and project_roles == NOT_A_MEMBER:
+                    await _record_denied(func, kwargs, required_permissions)
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Insufficient permissions",
@@ -242,6 +295,7 @@ def permissions(required_permissions: List[str]):
                 return await func(*args, **kwargs)
 
             if not has_permission:
+                await _record_denied(func, kwargs, required_permissions)
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Insufficient permissions",

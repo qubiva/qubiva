@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.openapi.utils import get_openapi
 from fastapi.openapi.docs import get_swagger_ui_html
 
+from app.auditing import not_audited
 from app.deps import stats_provider
 from app.models import Models
 from app.auth_helpers import authenticate_http_user
@@ -20,6 +21,7 @@ router = APIRouter()
 
 
 @router.post("/api/v1/stats/user")
+@not_audited("statistics; a POST only to pass filters, changes nothing")
 async def get_global_stats(
     user_stats_request: Optional[Models.userStats] = None,
     user: dict = Depends(authenticate_http_user),
@@ -45,6 +47,7 @@ async def get_global_stats(
 
 @router.post("/api/v1/projects/{project_name}/stats")
 @permissions(["project_get"])
+@not_audited("statistics; a POST only to pass filters, changes nothing")
 async def get_project_stats(
     project_name: str,
     user_stats_request: Optional[Models.userStatsforProject] = None,

@@ -37,8 +37,10 @@ data:
       retention_stream:
         - selector: '{log_type="audit"}'
           priority: 1
-          period: 365d
+          period: {{ include "qubiva.auditRetentionDays" . | int }}d
       max_query_length: 2232h
+      # Default is 1h: a 30-day search became ~720 sub-queries (~12 s even when empty).
+      split_queries_by_interval: 24h
       max_query_series: 5000
       ingestion_burst_size_mb: 16
       ingestion_rate_mb: 8
@@ -91,6 +93,10 @@ spec:
       labels:
         {{- include "qubiva.selectorLabels" . | nindent 8 }}
         component: loki
+      annotations:
+        # Loki reads its config only at start: these restart it when the config changes.
+        qubiva.io/audit-retention-days: {{ include "qubiva.auditRetentionDays" . | int | quote }}
+        qubiva.io/loki-config-rev: "2"  # bump when the fixed config above changes
     spec:
       containers:
         - name: loki

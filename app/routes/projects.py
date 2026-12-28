@@ -7,8 +7,10 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.audit_changes import member_changes, value_changes
+from app.audit_events import Category, Event, Severity, GRANTS_PROJECT_ADMIN, MAKES_PROJECT_ADMIN
+from app.auditing import audit, audited
 from app.deps import (
-    audit_logger,
     project_manager,
     rbac,
 )
@@ -23,6 +25,8 @@ router = APIRouter()
 
 @router.post("/api/v1/org/projects/create")
 @permissions(["org_project_create"])
+@audited("create_project", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="project",
+         org_level=True, target="project_data.project_name")
 async def create_project(
     project_data: Models.ProjectData,
     user: dict = Depends(authenticate_http_user),
@@ -51,7 +55,6 @@ async def create_project(
     )
 
     if success:
-        await audit_logger.log_event("create_project", username, "project", project_data.project_name)
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)
@@ -59,6 +62,8 @@ async def create_project(
 
 @router.delete("/api/v1/org/projects/{project_name}/delete")
 @permissions(["org_project_delete"])
+@audited("delete_project", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="project",
+         org_level=True, target="project_name")
 async def delete_project(
     project_name: str,
     user: dict = Depends(authenticate_http_user),
@@ -67,7 +72,6 @@ async def delete_project(
     username = user.get("username", "")
     success, response = await project_manager.delete_project(project_name, acting_user=username)
     if success:
-        await audit_logger.log_event("delete_project", username, "project", project_name)
         return {"message": response}
     raise HTTPException(status_code=404, detail=response)
 
@@ -165,6 +169,15 @@ async def get_project_members(
 
 @router.put("/api/v1/projects/{project_name}/edit")
 @permissions(["project_edit"])
+@audited("change_project_description", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="project",
+         label="Changed project description", target="project_name", per_item=True,
+         also=(
+             Event("add_project_member", Category.USERS_ROLES, Severity.INFO, "user", label="Added member", when=(GRANTS_PROJECT_ADMIN,)),
+             Event("remove_project_member", Category.USERS_ROLES, Severity.WARNING, "user", label="Removed member"),
+             Event("change_project_member_roles", Category.USERS_ROLES, Severity.INFO, "user", label="Changed member roles", when=(MAKES_PROJECT_ADMIN,)),
+             Event("change_project_variable", Category.CONFIGURATION, Severity.INFO, "variable", label="Changed variable"),
+             Event("change_project_secret", Category.CONFIGURATION, Severity.INFO, "secret", label="Changed secret"),
+         ))
 async def edit_project(
     project_name: str,
     update_data: Models.ProjectUpdateRequest,
@@ -172,20 +185,30 @@ async def edit_project(
     user_permissions: List[str] = Depends(lambda: []),
 ):
     username = user.get("username", "")
+    # The form sends everything; the audit log records only what really changes.
+    found, before = await project_manager.get_project_details(project_name)  # secrets decrypted, in memory only
+    before = before if found and isinstance(before, dict) else {}
+    new_members = [member.dict() for member in update_data.members] if update_data.members else None
     success, response = await project_manager.update_project(
         project_name,
         new_description=update_data.description,
-        new_members=(
-            [member.dict() for member in update_data.members]
-            if update_data.members
-            else None
-        ),
+        new_members=new_members,
         new_variables=update_data.variables,
         new_secrets=update_data.secrets,
         acting_user=username,
     )
     if success:
-        await audit_logger.log_event("update_project", username, "project", project_name)
+        if update_data.description is not None and (update_data.description or "") != (before.get("description") or ""):
+            audit.add(project_name, event="change_project_description")
+        if new_members is not None:
+            for event, member, details in member_changes(before.get("members"), new_members):
+                audit.add(member, event=event, **details)
+        if update_data.variables is not None:
+            for name, change in value_changes(before.get("variables"), update_data.variables):
+                audit.add(name, event="change_project_variable", change=change, changes=[change])
+        if update_data.secrets is not None:
+            for name, change in value_changes(before.get("secrets"), update_data.secrets):
+                audit.add(name, event="change_project_secret", change=change, changes=[change])  # never the value
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)

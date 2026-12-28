@@ -330,6 +330,11 @@ aiGateway:
     database: litellm
     secretName: ""   # must contain keys: username, password
 
+# -- Audit log (sign-ins, tokens, runs and approvals, every configuration change)
+audit:
+  # -- How long audit events are kept, in days (shown on the Audit Log page)
+  retentionDays: 365
+
 # -- Loki log aggregation (required for log persistence and audit trail)
 loki:
   image: grafana/loki:3.3.2

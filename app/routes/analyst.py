@@ -11,6 +11,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.responses import StreamingResponse
 
+from app.decorators import RUN_STARTED
+from app.tools.registry import AI_TOOL_CALL
+from app.auditing import audited, not_audited
 from app.deps import (
     project_manager,
     rbac,
@@ -99,6 +102,7 @@ async def get_analyst_accessible_projects(
 
 
 @router.post("/api/v1/analyst/conversations")
+@not_audited("Cloud Analyst chat history; every tool call and run it causes is audited")
 async def create_analyst_conversation(
     request: Request,
     body: Models.AnalystConversationCreate,
@@ -127,6 +131,7 @@ async def create_analyst_conversation(
 
 
 @router.post("/api/v1/analyst/conversations/{conversation_id}/messages")
+@audited(AI_TOOL_CALL, also=(RUN_STARTED,), recorded_elsewhere=True)  # written by app/tools (run_tool, action tools)
 async def send_analyst_message(
     request: Request,
     conversation_id: str,
@@ -193,6 +198,7 @@ async def get_analyst_conversation(
 
 
 @router.delete("/api/v1/analyst/conversations/{conversation_id}")
+@not_audited("Cloud Analyst chat history; every tool call and run it causes is audited")
 async def delete_analyst_conversation(
     request: Request,
     conversation_id: str,
@@ -244,6 +250,7 @@ async def get_analyst_run_status(
 
 
 @router.post("/api/v1/analyst/conversations/{conversation_id}/restart")
+@not_audited("Cloud Analyst chat history; every tool call and run it causes is audited")
 async def restart_analyst_session(
     request: Request,
     conversation_id: str,

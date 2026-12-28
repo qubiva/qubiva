@@ -8,9 +8,13 @@ from typing import List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
+from app.audit_changes import dict_changes, field_changes
+from app.audit_events import Category, Severity
+from app.decorators import RUN_STARTED
+from app.run_types import run_type_name
+from app.auditing import audit, audited
 from app.deps import (
     ConfigManager,
-    audit_logger,
     log_persistence,
     project_manager,
     request_tracker,
@@ -46,6 +50,8 @@ async def get_project_workspaces(
 
 @router.post("/api/v1/projects/{project_name}/workspaces/create")
 @permissions(["project_workspace_create"])
+@audited("create_workspace", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="workspace",
+         target="workspace_data.name")
 async def api_create_workspace(
     project_name: str,
     workspace_data: Models.CreateWorkspaceModel,
@@ -68,7 +74,6 @@ async def api_create_workspace(
     )
 
     if success:
-        await audit_logger.log_event("create_workspace", username, "workspace", workspace_data.name, project_name)
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)
@@ -95,6 +100,8 @@ async def get_workspace_details(
 
 @router.put("/api/v1/projects/{project_name}/workspaces/{workspace_name}/edit")
 @permissions(["project_workspace_edit"])
+@audited("update_workspace", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="workspace",
+         target="workspace_name")
 async def api_update_workspace(
     project_name: str,
     workspace_name: str,
@@ -103,6 +110,8 @@ async def api_update_workspace(
     user_permissions: List[str] = Depends(lambda: []),
 ):
     username = user.get("username", "")
+    found, before = await project_manager.get_workspace_details(project_name, workspace_name)  # secrets decrypted
+    before = before if found and isinstance(before, dict) else {}
     success, response = await project_manager.update_workspace(
         project_name,
         workspace_name,
@@ -118,7 +127,15 @@ async def api_update_workspace(
     )
 
     if success:
-        await audit_logger.log_event("update_workspace", username, "workspace", workspace_name, project_name)
+        changes = field_changes(before, workspace_data.dict(), {
+            "description": "description", "terraform_version": "version", "github_repo_name": "repository",
+            "cloud_platform": "cloud", "cloud_account": "cloud account", "trigger_branch": "trigger branch"})
+        changes += dict_changes("variable", before.get("variables"), workspace_data.variables)
+        changes += dict_changes("secret", before.get("secrets"), workspace_data.secrets)  # names only
+        if changes:
+            audit.note(changes=changes)
+        else:
+            audit.skip()  # saved without changing anything
         return {"message": response}
     else:
         raise HTTPException(status_code=400, detail=response)
@@ -126,6 +143,8 @@ async def api_update_workspace(
 
 @router.delete("/api/v1/projects/{project_name}/workspaces/{workspace_name}/delete")
 @permissions(["project_workspace_delete"])
+@audited("delete_workspace", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="workspace",
+         target="workspace_name")
 async def delete_workspace_from_project(
     project_name: str,
     workspace_name: str,
@@ -137,7 +156,6 @@ async def delete_workspace_from_project(
         project_name, workspace_name, acting_user=username
     )
     if success:
-        await audit_logger.log_event("delete_workspace", username, "workspace", workspace_name, project_name)
         return {"message": response}
     else:
         raise HTTPException(status_code=404, detail=response)
@@ -154,6 +172,9 @@ async def delete_workspace_from_project(
         "requested_by_user": inputs.get("user", {}).get("username") if inputs.get("user") else "unknown"
     },
 )
+@audited(RUN_STARTED, recorded_elsewhere=True, target="workspace_name", target_type="workspace",  # written by track_request
+         details=lambda kw: {"run_type": run_type_name("terraform_run", getattr(kw.get("payload"), "phases", None)),
+                             "phases": getattr(kw.get("payload"), "phases", None)})
 async def execute_terraform(
     request: Request,
     project_name: str,
@@ -391,6 +412,8 @@ async def get_workspace_lock_status(
 
 @router.post("/api/v1/projects/{project_name}/workspaces/{workspace_name}/force-unlock")
 @permissions(["project_workspace_execute"])  # You can change this to a more restrictive role
+@audited("force_unlock_workspace", category=Category.RUNS, severity=Severity.WARNING, target_type="workspace",
+         label="Force-unlocked workspace", target="workspace_name")
 async def force_unlock_workspace(
     project_name: str,
     workspace_name: str,
@@ -403,6 +426,7 @@ async def force_unlock_workspace(
         is_locked, current_run_id = await project_manager.is_workspace_locked(project_name, workspace_name)
 
         if not is_locked:
+            audit.skip()  # nothing was locked, nothing changed
             return {"message": "Workspace is not currently locked"}
 
         # Force unlock
@@ -410,6 +434,7 @@ async def force_unlock_workspace(
 
         if success:
             logger.info(f"Workspace {project_name}/{workspace_name} force unlocked by {user['username']}")
+            audit.note(locked_by_run=current_run_id)
             return {
                 "message": "Workspace force unlocked successfully",
                 "previous_lock_request_id": current_run_id

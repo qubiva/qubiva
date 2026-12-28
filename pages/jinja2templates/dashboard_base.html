@@ -196,6 +196,7 @@
     {% block ai_governance_select2 %}{% endblock %}
     {% block ai_governance_styles %}{% endblock %}
     {% block mcp_server_styles %}{% endblock %}
+    {% block audit_log_styles %}{% endblock %}
 </head>
 
 <body class="hold-transition sidebar-mini">
@@ -566,6 +567,13 @@
                                 {% endif %}
                             </ul>
                         </li>
+                        <!-- Audit Log (the page shows only what the user may see) -->
+                        <li class="nav-item">
+                            <a href="/dashboard/audit-log" class="nav-link {% if request.url.path == '/dashboard/audit-log' %}nav-link-active{% endif %}">
+                                <i class="nav-icon fas fa-clipboard-list"></i>
+                                <p>Audit Log</p>
+                            </a>
+                        </li>
                         <li class="nav-item menu-open">
                             <a href="#" class="nav-link {% if request.url.path.startswith('/dashboard/settings/') %}nav-link-active{% endif %}">
                                 <i class="fas fa-cogs nav-icon nav-icon-settings"></i>
@@ -706,6 +714,7 @@
         {% block manage_sso_scripts %}{% endblock %}
         {% block ai_governance_scripts %}{% endblock %}
         {% block mcp_server_scripts %}{% endblock %}
+        {% block audit_log_scripts %}{% endblock %}
         <script src="{{ static_content_url }}/static/custom/js/logout.js"></script>  
         <script src="{{ static_content_url }}/static/custom/js/sidebar.js"></script>
 

@@ -11,6 +11,10 @@ from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from app.audit_events import Category, Severity
+from app.decorators import RUN_STARTED, SCHEDULE_CREATED
+from app.run_types import run_type_name
+from app.auditing import audit, audited, not_audited
 from app.deps import (
     ConfigManager,
     discovery_manager,
@@ -160,6 +164,9 @@ async def get_cloud_query_runs(
         "plugin_version": getattr(inputs.get("payload"), "plugin_version", "latest"),
     },
 )
+@audited(RUN_STARTED, also=(SCHEDULE_CREATED,), recorded_elsewhere=True,  # written by track_request / schedulable_endpoint
+         target="account_id", target_type="cloud_account",
+         details=lambda kw: {"run_type": run_type_name("query_run", None, getattr(kw.get("payload"), "run_type", ""))})
 async def execute_cloud_query(
     request: Request,
     project_name: str,
@@ -481,6 +488,8 @@ async def get_discovery_config(
 
 @router.put("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/discovery/config")
 @permissions(["project_cloud_account_edit"])
+@audited("update_discovery_config", category=Category.CONFIGURATION, severity=Severity.INFO,
+         target_type="cloud_account", target="account_id")
 async def update_discovery_config(
     project_name: str,
     cloud_platform: str,
@@ -501,6 +510,8 @@ async def update_discovery_config(
         )
 
         if success:
+            audit.note(cloud_platform=cloud_platform,
+                       resource_types=len(config_update.selected_resource_types or []))
             return {"message": message}
         else:
             raise HTTPException(status_code=400, detail=message)
@@ -523,6 +534,8 @@ async def update_discovery_config(
         "project_name": inputs.get("project_name"),
     }
 )
+@audited(RUN_STARTED, also=(SCHEDULE_CREATED,), recorded_elsewhere=True,  # written by track_request / schedulable_endpoint
+         target="account_id", target_type="cloud_account", details=lambda kw: {"run_type": "Discovery"})
 async def trigger_discovery(
     request: Request,
     project_name: str,
@@ -711,6 +724,8 @@ async def get_scheduled_run(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/scheduled_runs/{schedule_id}"
 )
 @permissions(["project_cloud_account_query_schedule_delete"])
+@audited("delete_schedule", category=Category.CONFIGURATION, severity=Severity.WARNING, target_type="schedule",
+         target="schedule_id")
 async def delete_scheduled_run(
     project_name: str,
     cloud_platform: str,
@@ -723,6 +738,7 @@ async def delete_scheduled_run(
     """Delete a specific schedule."""
     try:
         await scheduler.delete_schedule(schedule_id, project_name)
+        audit.note(cloud_account=account_id, cloud_platform=cloud_platform)
         return {"message": "Schedule deleted successfully", "schedule_id": schedule_id}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -762,6 +778,8 @@ async def list_schedule_requests(
     "/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/scheduled_runs/{schedule_id}/state"
 )
 @permissions(["project_cloud_account_query_schedule_create"])
+@audited("update_schedule", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="schedule",
+         target="schedule_id")
 async def update_schedule_state(
     project_name: str,
     cloud_platform: str,
@@ -777,6 +795,7 @@ async def update_schedule_state(
         result = await scheduler.update_schedule_status(
             schedule_id=schedule_id, project_name=project_name, new_status=state.state
         )
+        audit.note(state=state.state, cloud_account=account_id)
         return result
     except Exception as e:
         logger.debug(e)
@@ -1100,6 +1119,7 @@ async def get_insights_only(
     tags=["Discovery Dashboard"]
 )
 @permissions(["project_cloud_account_get"])
+@not_audited("compares two discoveries; changes nothing")
 async def compare_discoveries_endpoint(
     project_name: str,
     cloud_account_id: str,

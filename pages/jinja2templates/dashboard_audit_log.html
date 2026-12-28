@@ -1,0 +1,205 @@
+{% extends "dashboard_base.html" %}
+
+{% block audit_log_styles %}
+{{ super() }}
+<link rel="stylesheet" href="{{ static_content_url }}/static/plugins/toastr/toastr.min.css">
+<link rel="stylesheet" href="{{ static_content_url }}/static/plugins/select2/css/select2.min.css">
+<link rel="stylesheet" href="{{ static_content_url }}/static/plugins/daterangepicker/daterangepicker.css">
+<link rel="stylesheet" href="{{ static_content_url }}/static/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css">
+<style>
+  /* A log view, like the cloud consoles: a tinted panel, a monospace font, one dense
+     line per entry with a severity mark, grouped by day; click an entry for its fields. */
+  .audit-log {
+    background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, Menlo, "Liberation Mono", monospace;
+    font-size: 12.5px; line-height: 1.5; color: #24292f;
+  }
+  .audit-day {
+    position: sticky; top: 0; z-index: 1; background: #eef1f4; border-bottom: 1px solid #e1e4e8;
+    padding: 3px 12px; font-weight: 500; color: #6e7781; font-size: 11.5px; letter-spacing: .02em;
+  }
+  .audit-entry {
+    display: flex; align-items: center; gap: 10px; padding: 3px 12px 3px 9px;
+    border-left: 3px solid transparent; border-bottom: 1px solid #eaeef2; cursor: pointer; white-space: nowrap;
+  }
+  .audit-entry:hover { background: #eef2f6; }
+  .audit-entry.open { background: #e8eef5; }
+  .audit-entry .cat { width: 16px; text-align: center; flex: none; }
+  .audit-entry .t { color: #6e7781; flex: none; width: 6.5em; }
+  .audit-entry .what { font-weight: 600; flex: none; }
+  .audit-entry .sev, .audit-head .sev { flex: none; width: 5.5em; }
+  .audit-entry .sev { font-size: 11px; font-weight: 700; letter-spacing: .03em; }
+  .audit-entry .outcome {
+    flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; border: 1px solid; border-radius: 3px;
+    padding: 0 4px; line-height: 1.4;
+  }
+  .audit-entry .obj { color: #57606a; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+  .audit-entry .who { color: #0550ae; flex: 0 1 17em; min-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+  .audit-entry .proj-slot { flex: 0 0 10em; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+  .audit-entry .proj {
+    flex: none; background: #fff; border: 1px solid #d0d7de; border-radius: 10px; padding: 0 7px;
+    font-size: 11px; color: #57606a;
+  }
+  .audit-fields { background: #fff; border-bottom: 1px solid #eaeef2; padding: 6px 12px 8px 41px; white-space: pre-wrap; }
+  .audit-fields .k { color: #8250df; display: inline-block; min-width: 11em; }
+  .audit-fields .v { color: #24292f; word-break: break-all; }
+  .audit-head {
+    display: flex; align-items: center; gap: 10px; padding: 7px 12px 6px 12px; background: #57606a;
+    color: #fff; font-size: 11px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .04em; border-radius: 4px 4px 0 0;
+  }
+  .audit-head .cat { width: 16px; flex: none; }
+  .audit-head .t { width: 6.5em; flex: none; }
+  .audit-head .ev { flex: 1 1 auto; }
+  .audit-head .who { flex: 0 1 17em; min-width: 9em; }
+  .audit-head .proj-slot { width: 10em; flex: none; text-align: right; }
+  .audit-day::before { content: "\f133"; font-family: "Font Awesome 5 Free"; font-weight: 400; margin-right: 8px; }
+  .audit-entry .proj-none { color: #8c959f; font-size: 11px; }
+  .audit-empty { padding: 18px 12px; color: #6e7781; }
+  .audit-log { overflow-x: clip; container-type: inline-size; }  /* layout follows the panel's own width */
+  /* Phones: two lines per entry. Line 1: icon, time, action, project. Line 2: what and who. */
+  @container (max-width: 820px) {
+    .audit-entry { flex-wrap: wrap; white-space: normal; column-gap: 8px; row-gap: 0; padding-right: 8px; }
+    .audit-entry .t { width: auto; }
+    .audit-entry .proj-slot { flex: 0 1 auto; margin-left: auto; max-width: 50%; }
+    .audit-entry .obj, .audit-entry .who {
+      order: 10; flex: 1 1 100%; max-width: none; padding-left: 26px; overflow-wrap: anywhere; white-space: normal;
+    }
+    .audit-entry .who { order: 11; font-size: 11.5px; }
+    .audit-head { display: none; }
+    .audit-fields { padding-left: 12px; }
+    .audit-fields .k { min-width: 0; margin-right: 8px; }
+  }
+  #audit-new-bar { cursor: pointer; }
+  /* The custom range is longer than its column: it grows into the empty space beside it
+     (under Category) instead of being cut off, and never past the screen. */
+  #audit-custom-range { position: relative; z-index: 2; width: max-content; min-width: 100%;
+                        max-width: calc(100vw - 32px); field-sizing: content; }
+  /* The project search (Select2) looks like the page's other inputs */
+  #audit-main .select2-container--bootstrap4 .select2-selection--single {
+    /* the theme sizes the box from its font: at the page's 16px it comes to the same 38px */
+    font-size: 16px; border-radius: 0; border-color: #ced4da; position: relative;
+  }
+  #audit-main .select2-container--bootstrap4 .select2-selection--single .select2-selection__rendered {
+    line-height: 36px; font-size: 16px; padding-left: 12px; color: #495057;
+  }
+  #audit-main .select2-container--bootstrap4 .select2-selection__placeholder { color: #495057; }
+  #audit-main .select2-container--bootstrap4 .select2-selection--single .select2-selection__arrow {
+    top: 0; right: 4px; height: 100%;  /* centred in the box */
+  }
+  #audit-main .select2-container--bootstrap4 .select2-selection--single .select2-selection__arrow b { top: 50%; }
+  .select2-container--bootstrap4 .select2-results__option,
+  .select2-container--bootstrap4 .select2-search__field { font-size: 16px; }
+</style>
+{% endblock %}
+
+{% block title %}Audit Log - Qubiva Dashboard{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+  <div class="card-header card-secondary">
+    <div class="info-box bg-docs">
+      <span class="info-box-icon"><i class="fas fa-clipboard-list"></i></span>
+      <div class="info-box-content">
+        <span class="info-box-text">Who did what, and when: sign-ins, tokens, runs and approvals, and every change to
+          projects, cloud accounts, workspaces, users and settings. <span id="audit-scope-note"></span></span>
+      </div>
+    </div>
+    <h5 class="page-title">Audit Log</h5>
+  </div><br />
+
+  <div id="audit-no-access" class="alert alert-light border d-none">
+    The audit log is visible to org admins, and to project admins for their own projects. You are not an admin of
+    any project.
+  </div>
+
+  <div id="audit-main" class="d-none">
+    <!-- Filter Card -->
+    <div class="card">
+      <div class="card-body">
+        <div class="row">
+          <div class="col-md-2 form-group">
+            <label for="audit-range">Time Range</label>
+            <select id="audit-range" class="form-control">
+              <option value="24h">Last 24 hours</option>
+              <option value="7d" selected>Last 7 days</option>
+              <option value="30d">Last 30 days</option>
+              <option value="90d">Last 90 days</option>
+              <option value="1y">Last 12 months</option>
+              <option value="custom">Custom range…</option>
+            </select>
+            <!-- under the time range, so choosing a custom range moves no other filter -->
+            <input id="audit-custom-range" type="text" class="form-control mt-2 d-none audit-custom"
+                   placeholder="Select time range" aria-label="Custom time range" size="36" readonly>
+          </div>
+          <div class="col-md-3 form-group">
+            <label for="audit-category">Category</label>
+            <select id="audit-category" class="form-control">
+              <option value="">All categories</option>
+            </select>
+          </div>
+          <div class="col-md-2 form-group">
+            <label for="audit-severity">Severity</label>
+            <select id="audit-severity" class="form-control">
+              <option value="">All severities</option>
+            </select>
+          </div>
+          <div class="col-md-2 form-group">
+            <label for="audit-project">Project</label>
+            <select id="audit-project" class="form-control" style="width: 100%;">
+              <option value=""></option>
+            </select>
+          </div>
+          <div class="col-md-3 form-group">
+            <label for="audit-q">Search</label>
+            <input id="audit-q" type="text" class="form-control" placeholder="User, name, ID, IP…">
+          </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center">
+          <div class="custom-control custom-switch mr-4">
+            <input type="checkbox" class="custom-control-input" id="audit-auto">
+            <label class="custom-control-label" for="audit-auto">Auto-refresh</label>
+          </div>
+          <span id="audit-retention" class="text-muted small"></span>
+          <span id="audit-delayed" class="small ml-3 text-warning d-none"></span>
+          <div class="ml-auto">
+            <button id="audit-export" type="button" class="btn btn-outline-secondary mr-2">
+              <i class="fas fa-file-csv"></i> Export CSV
+            </button>
+            <button id="audit-reload" type="button" class="btn btn-primary">
+              <i class="fas fa-sync-alt"></i> Refresh
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Events List -->
+    <div class="card">
+      <div class="card-body">
+        <div id="audit-new-bar" class="alert alert-info py-2 mb-3 d-none" role="button"></div>
+        <div class="audit-log">
+          <div class="audit-head" aria-hidden="true">
+            <span class="cat"></span><span class="t">Time</span><span class="sev">Severity</span><span class="ev">Event</span>
+            <span class="who">User</span><span class="proj-slot">Project</span>
+          </div>
+          <div id="audit-body"></div>
+        </div>
+        <div class="d-flex justify-content-between align-items-center mt-3">
+          <div class="text-muted" id="audit-status"></div>
+          <button id="audit-more" type="button" class="btn btn-sm btn-outline-secondary d-none">Load more</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block audit_log_scripts %}
+{{ super() }}
+<script src="{{ static_content_url }}/static/plugins/toastr/toastr.min.js"></script>
+<script src="{{ static_content_url }}/static/plugins/select2/js/select2.full.min.js"></script>
+<script src="{{ static_content_url }}/static/plugins/moment/moment.min.js"></script>
+<script src="{{ static_content_url }}/static/plugins/daterangepicker/daterangepicker.js"></script>
+<script src="{{ static_content_url }}/static/custom/js/audit_log.js?v=26"></script>
+{% endblock %}

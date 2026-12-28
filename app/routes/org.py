@@ -9,9 +9,12 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.audit_events import Category, Severity, GRANTS_ORG_ADMIN
+from app.auditing import audit, audited
 from app.deps import (
     authenticator,
-    audit_logger,
+    db_manager,
+    email_service,
     project_manager,
     rbac,
 )
@@ -23,6 +26,17 @@ logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter()
 
+NO_ADMIN_LEFT = ("Qubiva needs at least one active org admin. Make another user an org admin first, "
+                 "then change this one.")
+
+
+async def _refuse_if_no_org_admin_left(losing_admin: set):
+    """400 if, after this change, no active user would be an org admin."""
+    users = await db_manager.find_documents("users", {"org_roles": "org_admin"})
+    remaining = [u for u in users or [] if u.get("active", True) and u.get("username") not in losing_admin]
+    if not remaining:
+        raise HTTPException(status_code=400, detail=NO_ADMIN_LEFT)
+
 
 @router.get("/api/v1/org/list_org_roles")
 async def list_org_roles(user: dict = Depends(authenticate_http_user)):
@@ -31,11 +45,18 @@ async def list_org_roles(user: dict = Depends(authenticate_http_user)):
 
 @router.post("/api/v1/org/users/add")
 @permissions(["org_user_add"])
+@audited("create_user", category=Category.USERS_ROLES, severity=Severity.INFO, target_type="user", org_level=True,
+         per_item=True)
 async def create_users(
     data: Models.CreateUsersRequest,
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: [])
 ):
+    if not email_service.enabled and any(not u.password for u in data.users):
+        # Without email, a generated password could never reach the new user.
+        raise HTTPException(status_code=400, detail=(
+            "Email is not set up, so Qubiva cannot send a generated password. "
+            "Enter a password for each new user."))
     # Convert each UserCreateData instance to a dictionary
     users_data = [u.dict() for u in data.users]
     username = user.get("username", "")
@@ -44,7 +65,7 @@ async def create_users(
 
     if success:
         for u in data.users:
-            await audit_logger.log_event("create_user", username, "user", u.username)
+            audit.add(u.username)
         return {"message": message, "user_count": len(data.users)}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -52,6 +73,9 @@ async def create_users(
 
 @router.post("/api/v1/org/users/modify-users-org-roles")
 @permissions(["org_user_roles_edit"])
+@audited("modify_org_roles", category=Category.USERS_ROLES, severity=Severity.INFO, target_type="user",
+         org_level=True, when=(GRANTS_ORG_ADMIN,),
+         per_item=True)
 async def modify_users_org_roles(
     data: Models.ModifyOrgUsersRolesRequest,
     user: dict = Depends(authenticate_http_user),
@@ -62,13 +86,16 @@ async def modify_users_org_roles(
         user.dict() for user in data.users
     ]  # `user.dict()` converts each model instance to a dictionary
 
+    await _refuse_if_no_org_admin_left(
+        {u["username"] for u in users_data if "org_admin" not in (u.get("org_roles") or [])})
+
     # Call the modify_users_org_roles method with the list of users
     username = user.get("username", "")
     success, message = await project_manager.modify_users_org_roles(users=users_data, acting_user=username)
 
     if success:
         for u in users_data:
-            await audit_logger.log_event("modify_org_roles", username, "user", u.get("username", ""), details={"new_roles": u.get("org_roles", [])})
+            audit.add(u.get("username", ""), new_roles=u.get("org_roles", []))
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -76,6 +103,8 @@ async def modify_users_org_roles(
 
 @router.post("/api/v1/org/users/delete")
 @permissions(["org_user_delete"])
+@audited("delete_user", category=Category.USERS_ROLES, severity=Severity.WARNING, target_type="user", org_level=True,
+         per_item=True)
 async def delete_users(
     data: Models.DeleteUsersRequest,
     user: dict = Depends(authenticate_http_user),
@@ -83,6 +112,7 @@ async def delete_users(
 ):
     # Extract the list of usernames from the request data
     usernames = data.usernames
+    await _refuse_if_no_org_admin_left(set(usernames))
 
     # Call the delete_users method with the list of usernames
     acting_username = user.get("username", "")
@@ -90,7 +120,7 @@ async def delete_users(
 
     if success:
         for uname in usernames:
-            await audit_logger.log_event("delete_user", acting_username, "user", uname)
+            audit.add(uname)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -108,12 +138,15 @@ async def get_all_users(user: dict = Depends(authenticate_http_user)):
 
 @router.post("/api/v1/org/users/deactivate")
 @permissions(["org_admin"])
+@audited("deactivate_user", category=Category.USERS_ROLES, severity=Severity.WARNING, target_type="user",
+         org_level=True, target="deactivate_request.username")
 async def deactivate_user(
     deactivate_request: Models.DeactivateUserRequest,
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
 ):
     """Deactivate a user (soft delete)."""
+    await _refuse_if_no_org_admin_left({deactivate_request.username})
     acting_username = user.get("username", "")
     success, message = await project_manager.deactivate_user(
         username=deactivate_request.username,
@@ -122,7 +155,7 @@ async def deactivate_user(
     )
 
     if success:
-        await audit_logger.log_event("deactivate_user", acting_username, "user", deactivate_request.username, details={"reason": deactivate_request.reason})
+        audit.note(reason=deactivate_request.reason)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -130,6 +163,8 @@ async def deactivate_user(
 
 @router.post("/api/v1/org/users/reactivate")
 @permissions(["org_admin"])
+@audited("reactivate_user", category=Category.USERS_ROLES, severity=Severity.INFO, target_type="user", org_level=True,
+         target="reactivate_request.username")
 async def reactivate_user(
     reactivate_request: Models.ReactivateUserRequest,
     user: dict = Depends(authenticate_http_user),
@@ -143,7 +178,6 @@ async def reactivate_user(
     )
 
     if success:
-        await audit_logger.log_event("reactivate_user", acting_username, "user", reactivate_request.username)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -167,6 +201,8 @@ async def get_org_policy_repo(
 
 @router.put("/api/v1/org/policy-repo")
 @permissions(["org_admin"])
+@audited("update_org_policy_repo", category=Category.CONFIGURATION, severity=Severity.INFO, target_type="policy_repo",
+         org_level=True, target=lambda kw: kw["repo_data"].repo_url or "")
 async def update_org_policy_repo(
     repo_data: Models.OrgPolicyRepoUpdate,  # You'll need to create this model
     user: dict = Depends(authenticate_http_user),
@@ -181,6 +217,7 @@ async def update_org_policy_repo(
     )
 
     if success:
+        audit.note(branch=repo_data.branch, policy_path=repo_data.policy_path)
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
