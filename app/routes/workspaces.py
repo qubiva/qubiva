@@ -23,6 +23,7 @@ from app.deps import (
     get_request_tracker,
 )
 from app.models import Models
+from app.redact import keep_existing_secrets, redact
 from app.auth_helpers import authenticate_http_user
 from app.auth.cloud_auth import MultiCloudAuthentication
 from app.decorators import permissions, track_request
@@ -43,7 +44,7 @@ async def get_project_workspaces(
 ):
     success, workspaces = await project_manager.list_workspaces(project_name)
     if success:
-        return workspaces
+        return redact(workspaces)
     else:
         raise HTTPException(status_code=404, detail=workspaces)
 
@@ -91,9 +92,7 @@ async def get_workspace_details(
         project_name, workspace_name
     )
     if success:
-        logger.debug("howdy")
-        logger.debug(workspace_details)
-        return workspace_details
+        return redact(workspace_details)
     else:
         raise HTTPException(status_code=404, detail=workspace_details)
 
@@ -112,12 +111,14 @@ async def api_update_workspace(
     username = user.get("username", "")
     found, before = await project_manager.get_workspace_details(project_name, workspace_name)  # secrets decrypted
     before = before if found and isinstance(before, dict) else {}
+    # The page never receives stored secrets (app/redact.py): a secret left empty keeps its value.
+    secrets = keep_existing_secrets(workspace_data.secrets, before.get("secrets"))
     success, response = await project_manager.update_workspace(
         project_name,
         workspace_name,
         workspace_data.description,
         workspace_data.variables,
-        workspace_data.secrets,
+        secrets,
         workspace_data.terraform_version,
         workspace_data.github_repo_name,
         workspace_data.cloud_account,
@@ -131,7 +132,7 @@ async def api_update_workspace(
             "description": "description", "terraform_version": "version", "github_repo_name": "repository",
             "cloud_platform": "cloud", "cloud_account": "cloud account", "trigger_branch": "trigger branch"})
         changes += dict_changes("variable", before.get("variables"), workspace_data.variables)
-        changes += dict_changes("secret", before.get("secrets"), workspace_data.secrets)  # names only
+        changes += dict_changes("secret", before.get("secrets"), secrets)  # names only
         if changes:
             audit.note(changes=changes)
         else:
@@ -255,8 +256,6 @@ async def execute_terraform(
             await tracker.update_request_state(request_id, "failed")
             raise HTTPException(status_code=500, detail=error_msg)
 
-        logger.debug("final run details before triggering terraform")
-        logger.debug(run_details)
         # Trigger IaC command
         try:
             result = await iac_trigger.trigger_terraform_command(

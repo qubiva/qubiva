@@ -65,6 +65,9 @@ class GitRepoManager(ManagerBase):
                 'token'
             }
             update_data = {k: v for k, v in updated_repo_details.items() if k in allowed_fields}
+            # The page never receives the stored token (app/redact.py): left empty, it is kept.
+            if not update_data.get('token'):
+                update_data.pop('token', None)
 
             # Encrypt the token if it is present and not None
             if 'token' in update_data and update_data['token']:  # Check if token exists and is not empty

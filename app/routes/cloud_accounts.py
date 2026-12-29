@@ -19,6 +19,7 @@ from app.deps import (
     project_manager,
 )
 from app.models import Models
+from app.redact import SECRET_AUTH_FIELDS, keep_existing_secrets, redact
 from app.auth_helpers import authenticate_http_user
 from app.decorators import permissions
 
@@ -38,7 +39,7 @@ async def get_project_credentials(
 ):
     success, credentials = await project_manager.get_credentials_by_project(project_name)
     if success:
-        return {"credentials": credentials}
+        return {"credentials": redact(credentials)}
     else:
         raise HTTPException(status_code=404, detail=credentials)
 
@@ -122,7 +123,7 @@ async def get_credential_details(
 ):
     success, credential = await project_manager.get_credential_details(project_name, credential_name)
     if success:
-        return credential
+        return redact(credential)
     else:
         raise HTTPException(status_code=404, detail=credential)
 
@@ -139,12 +140,22 @@ async def update_credential(
     user_permissions: List[str] = Depends(lambda: []),
 ):
     username = user.get("username", "")
+    update = credential_update.dict()
+    if update.get("auth_secrets"):
+        # The page never receives stored secrets (app/redact.py): a secret left empty keeps its value.
+        found, stored = await project_manager.get_credential_details(project_name, credential_name)
+        if found and isinstance(stored, dict):
+            update["auth_secrets"] = keep_existing_secrets(update["auth_secrets"], stored.get("auth_secrets"),
+                                                           SECRET_AUTH_FIELDS)
     success, message = await project_manager.update_credential(
-        project_name, credential_name, credential_update.dict(), acting_user=username
+        project_name, credential_name, update, acting_user=username
     )
     if success:
-        fields = sorted(k for k in (credential_update.auth_secrets or {}) if k != "type")
-        audit.note(changes=["secret values replaced" + (f" ({', '.join(fields)})" if fields else "")])
+        fields = sorted(k for k, v in (credential_update.auth_secrets or {}).items() if k in SECRET_AUTH_FIELDS and v)
+        if fields:  # fields left empty keep their stored secret
+            audit.note(changes=["secret values replaced (" + ", ".join(fields) + ")"])
+        else:
+            audit.note(changes=["details saved, secrets kept"])
         return {"message": message}
     else:
         raise HTTPException(status_code=400, detail=message)
@@ -183,7 +194,7 @@ async def search_cloud_accounts(
     if not success:
         raise HTTPException(status_code=500, detail="Failed to search cloud accounts")
 
-    return {"results": results}
+    return {"results": redact(results)}
 
 
 # ---- Cloud accounts list ----
@@ -200,7 +211,7 @@ async def get_cloud_accounts(
     )
     if not success:
         raise HTTPException(status_code=404, detail=cloud_accounts)
-    return cloud_accounts
+    return redact(cloud_accounts)
 
 
 # ---- Coverage checks: exclude an account from a Dashboard check ----
@@ -256,29 +267,32 @@ async def edit_cloud_account(
     user: dict = Depends(authenticate_http_user),
     user_permissions: List[str] = Depends(lambda: []),
 ):
+    username = user.get("username", "")
+    found, before = await project_manager.get_cloud_account_details(project_name, cloud_platform, account_id)
+    before = before if found and isinstance(before, dict) else {}
+    # The page never receives stored secrets (app/redact.py): a secret left empty keeps its value.
+    stored_auth = before.get("auth_secrets") if not before.get("credential_reference") else None
     updated_account = {
         "cloud_platform": cloud_platform,
         "account_id": account_id,
         "variables": cloud_account_update.variables,
-        "secrets": cloud_account_update.secrets,
+        "secrets": keep_existing_secrets(cloud_account_update.secrets, before.get("secrets")),
     }
 
     # ONLY add the auth method that's actually provided
     if cloud_account_update.auth_secrets:
-        updated_account["auth_secrets"] = cloud_account_update.auth_secrets
+        updated_account["auth_secrets"] = keep_existing_secrets(
+            cloud_account_update.auth_secrets, stored_auth, SECRET_AUTH_FIELDS)
 
     if cloud_account_update.credential_reference:
         updated_account["credential_reference"] = cloud_account_update.credential_reference
-
-    username = user.get("username", "")
-    found, before = await project_manager.get_cloud_account_details(project_name, cloud_platform, account_id)
-    before = before if found and isinstance(before, dict) else {}
     success, response = await project_manager.update_project_cloud_account(
         project_name, cloud_platform, account_id, updated_account, acting_user=username
     )
     if success:
         changes = field_changes(before, updated_account, {"credential_reference": "credential"})
-        if cloud_account_update.auth_secrets:
+        typed = [f for f in SECRET_AUTH_FIELDS if (cloud_account_update.auth_secrets or {}).get(f)]
+        if typed:  # a field left empty keeps the stored secret: that is not a change
             changes.append("sign-in details replaced")  # stored encrypted, so new values are not compared
         changes += dict_changes("variable", before.get("variables"), cloud_account_update.variables)
         # secrets: only names added or removed can be known reliably here
@@ -353,7 +367,7 @@ async def search_github_repos(
             status_code=500, detail="Failed to search GitHub repositories"
         )
 
-    return {"results": results}
+    return {"results": redact(results)}
 
 
 @router.post("/api/v1/projects/{project_name}/git_repos/add")
@@ -387,9 +401,7 @@ async def get_all_github_repos_in_project(
     if not success:
         raise HTTPException(status_code=404, detail=repos)
 
-    for repo in repos:
-        repo.pop("token", None)
-    return repos
+    return redact(repos)
 
 
 @router.get("/api/v1/projects/{project_name}/git_repos/{repo_name}")
@@ -404,7 +416,7 @@ async def get_github_repo_details(
         project_name, repo_name
     )
     if success:
-        return repo_details
+        return redact(repo_details)
     else:
         raise HTTPException(status_code=404, detail=repo_details)
 
@@ -475,8 +487,6 @@ async def get_cloud_account_details(
         project_name, cloud_platform, account_id
     )
     if success:
-        logger.debug("MIYAV BANGA")
-        logger.debug(account_details)
-        return account_details
+        return redact(account_details)
     else:
         raise HTTPException(status_code=404, detail=account_details)

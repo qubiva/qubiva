@@ -24,13 +24,10 @@ class CredentialManager(ManagerBase):
             if not credential:
                 raise ValueError(f"Credential '{credential_name}' not found in project '{project_name}'")
 
-            logger.debug(f"FOUND CREDENTIAL DOCUMENT: {credential}")
-
             # Decrypt the credential's auth_secrets based on type
             auth_secrets = credential.get('auth_secrets', {})
             auth_type = auth_secrets.get('type')
 
-            logger.debug(f"AUTH_SECRETS BEFORE DECRYPTION: {auth_secrets}")
             logger.debug(f"AUTH_TYPE: {auth_type}")
 
             if auth_type == 'external_certificate_authority':
@@ -43,7 +40,6 @@ class CredentialManager(ManagerBase):
                     if key in auth_secrets:
                         logger.debug(f"DECRYPTING {key} for key_pair")
                         decrypted_value = self.decrypt_data(auth_secrets[key])
-                        logger.debug(f"DECRYPTED {key}: {decrypted_value[:10]}..." if decrypted_value else f"DECRYPTED {key}: EMPTY")
                         auth_secrets[key] = decrypted_value
             elif auth_type == 'azure_service_principal':
                 if 'azure_client_secret' in auth_secrets:
@@ -54,7 +50,6 @@ class CredentialManager(ManagerBase):
                     logger.debug("DECRYPTING google_application_credentials for gcp_service_account")
                     auth_secrets['google_application_credentials'] = self.decrypt_data(auth_secrets['google_application_credentials'])
 
-            logger.debug(f"FINAL AUTH_SECRETS AFTER DECRYPTION: {auth_secrets}")
             return auth_secrets
         except Exception as e:
             logger.error(f"Failed to resolve credential reference '{credential_name}': {str(e)}")

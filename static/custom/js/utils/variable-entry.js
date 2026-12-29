@@ -37,12 +37,20 @@ Qubiva.variableEntry = (function ($) {
         isSecret = !!isSecret;
 
         var html = entryTemplate
-            .replace('{{key}}', key)
-            .replace('{{value}}', value)
+            .replace('{{key}}', '')
+            .replace('{{value}}', '')
             .replace('{{style}}', isSecret ? '-webkit-text-security: disc;' : '')
             .replace('{{checked}}', isSecret ? 'checked' : '');
 
-        $('#variables-entries').append(html);
+        var $row = $(html);
+        // values are set as values, never pasted into the HTML
+        $row.find('[name="variable-key"]').val(key);
+        var $value = $row.find('[name="variable-value"]').val(value);
+        if (isSecret && key && !value) {
+            // a saved secret: the server never sends its value (left empty, it is kept)
+            $value.attr('placeholder', 'Saved. Leave empty to keep it, or type a new value');
+        }
+        $('#variables-entries').append($row);
 
         if (formSelector) {
             $(formSelector).trigger('input');
@@ -107,3 +115,21 @@ Qubiva.variableEntry = (function ($) {
         init: init
     };
 })(jQuery);
+
+/* Saved secrets on edit pages. The server never sends a stored secret (app/redact.py):
+ * it says which ones are set (auth_secrets_set, token_set). Their fields stay empty and
+ * say so; left empty, the stored value is kept. */
+Qubiva.savedSecrets = (function ($) {
+    'use strict';
+    var FIELDS = { certificate: '#certificate', key: '#key', access_key_id: '#access-key-id',
+        secret_access_key: '#secret-access-key', azure_client_secret: '#azure-client-secret',
+        google_application_credentials: '#google-application-credentials', token: '#repo-token' };
+    var NOTE = 'Saved. Leave empty to keep it, or type a new one';
+    function mark(setFields) {
+        (setFields || []).forEach(function (f) {
+            if (FIELDS[f]) $(FIELDS[f]).val('').attr({ placeholder: NOTE, 'data-saved': '1' });
+        });
+    }
+    return { mark: mark };
+})(jQuery);
+

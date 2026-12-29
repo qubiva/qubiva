@@ -46,25 +46,27 @@ function setupEventHandlers() {
 }
 
 function validateForm() {
+    // a field holds a value, or a saved secret that is kept when left empty
+    const given = sel => !!$(sel).val().trim() || $(sel).attr('data-saved') === '1';
     const credentialType = $('#credential-type').val();
     
     if (credentialType === 'external_certificate_authority') {
-        if (!$('#certificate').val().trim() || !$('#key').val().trim()) {
+        if (!given('#certificate') || !given('#key')) {
             showError('Certificate and Key are required for External Certificate Authority.');
             return false;
         }
     } else if (credentialType === 'key_pair') {
-        if (!$('#access-key-id').val().trim() || !$('#secret-access-key').val().trim()) {
+        if (!given('#access-key-id') || !given('#secret-access-key')) {
             showError('Access Key ID and Secret Access Key are required.');
             return false;
         }
     } else if (credentialType === 'azure_service_principal') {
-        if (!$('#azure-client-id').val().trim() || !$('#azure-tenant-id').val().trim() || !$('#azure-client-secret').val().trim()) {
+        if (!given('#azure-client-id') || !given('#azure-tenant-id') || !given('#azure-client-secret')) {
             showError('Client ID, Tenant ID, and Client Secret are required for Azure Service Principal.');
             return false;
         }
     } else if (credentialType === 'gcp_service_account') {
-        if (!$('#google-application-credentials').val().trim()) {
+        if (!given('#google-application-credentials')) {
             showError('Application Credentials are required for GCP Service Account.');
             return false;
         }
@@ -126,6 +128,7 @@ function fetchCredentialDetails(projectName, credentialName) {
             } else if (currentAuthType === 'gcp_service_account') {
                 $('#google-application-credentials').val(authSecrets.google_application_credentials || '');
             }
+            Qubiva.savedSecrets.mark(data.auth_secrets_set);
         })
         .catch(error => {
             console.error('Failed to fetch credential details:', error);
