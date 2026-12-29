@@ -5,6 +5,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from kubernetes import client as k8s_client, config as k8s_config
 
+from app.log_persistence import tail_for_partial_logs
+
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
 
@@ -127,7 +129,7 @@ class IaCJobTrigger:
                         earlier = (details or {}).get("partial_logs") if ok and isinstance(details, dict) else None
                         if earlier:
                             combined = earlier.rstrip('\n') + '\n' + log_text
-                    fallback_text = combined[-512000:] if len(combined) > 512000 else combined
+                    fallback_text = tail_for_partial_logs(combined)
                     await self.request_tracker.update_request_fields(
                         request_id, {"partial_logs": fallback_text}
                     )
