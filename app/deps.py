@@ -161,7 +161,15 @@ templates.env.globals["app_base_url"] = ""  # Set properly in app.py lifespan
 
 release_version = os.getenv("RELEASE_VERSION", "local-dev")
 templates.env.globals["release_version"] = release_version
-templates.env.globals["app_banner_message"] = os.getenv("APP_BANNER_MESSAGE", "")
+
+
+def app_banner() -> str:
+    """The banner across the top of every page: App Settings, else APP_BANNER_MESSAGE."""
+    saved = ConfigManager.get_config("system", "banner_message")
+    return saved if isinstance(saved, str) and saved.strip() else os.getenv("APP_BANNER_MESSAGE", "")
+
+
+templates.env.globals["app_banner"] = app_banner
 
 from app.pages import NavGroup  # noqa: E402
 templates.env.globals["nav_groups"] = {g.key: g.label for g in NavGroup}  # sidebar section headers

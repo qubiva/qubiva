@@ -440,7 +440,7 @@ async def test_platform_health_for_org_admins_only(db):
     assert {"github", "sso", "mcp", "analyst", "policy", "email", "audit", "queue", "pool_iac", "pool_discovery"} <= keys
     pools = {i["key"]: i for i in admin["sections"]["platform"]["items"]}
     if pools["pool_iac"]["detail"] in ("Off", "None kept warm"):
-        assert "Helm" in pools["pool_iac"]["hint"]           # says how to keep runners warm
+        assert pools["pool_iac"]["url"] == "/dashboard/app-settings"   # where to turn them on
 
 
 async def test_not_needed_hides_blind_spots_never_real_problems(db):

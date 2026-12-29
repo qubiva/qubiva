@@ -37,6 +37,7 @@ from app.deps import (
 from app.routes import (
     health,
     home,
+    app_settings,
     internal,
     stats,
     auth_routes,
@@ -503,6 +504,7 @@ app.include_router(run_actions.router)
 app.include_router(mcp.router)
 app.include_router(audit.router)
 app.include_router(home.router)
+app.include_router(app_settings.router)
 
 
 if __name__ == "__main__":

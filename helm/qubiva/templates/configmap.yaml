@@ -24,6 +24,9 @@ data:
       "inventory": {
         "fresh_days": {{ (.Values.inventory | default dict).freshDays | default 7 }}
       },
+      "settings": {
+        "locked": {{ ((.Values.settings | default dict).locked | default list) | toJson }}
+      },
       {{- if .Values.cloudAnalyst.llm.provider }}
       "cloud_analyst": {
         "llm": {

@@ -97,20 +97,6 @@
 .home-card .card-title { font-size: 13px; font-weight: 700; }
 .home-card .card-title i { color: #605e5c; }
 .home-count { color: #605e5c; font-weight: 400; margin-left: 4px; }
-/* Actions: a small pill, the same family as the Ctrl K key; fills with the theme blue
-   on hover (of the button, or of the row it opens) */
-.home-action, .home-row .go, .home-card .card-header .btn-tool {
-  display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap;
-  font-size: 12px; font-weight: 600; line-height: 1; color: #24292f;
-  background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 4px; padding: 5px 10px;
-  transition: background-color .12s, border-color .12s, color .12s;
-}
-.home-action i, .home-row .go i { font-size: 10px; color: #57606a; transition: color .12s; }
-.home-action:hover, a.home-row:hover .go, .home-card .card-header .btn-tool:hover {
-  background: #0078d4; border-color: #0078d4; color: #fff; text-decoration: none;
-}
-.home-action:hover i, a.home-row:hover .go i { color: #fff; }
-.home-action:focus-visible, .home-card .card-header .btn-tool:focus-visible { outline: 2px solid #0078d4; outline-offset: 2px; }
 .home-muted { color: #6e7781; }
 
 /* one dense row per item, like the audit log; wraps to two lines on narrow screens */

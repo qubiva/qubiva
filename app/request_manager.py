@@ -34,7 +34,7 @@ class RequestTracker:
         self.email_service = email_service
         self.collection_name = 'requests'
         self.active_websockets = {}
-        self.retention_days = int(os.getenv('REQUESTS_RETENTION_PERIOD_IN_DAYS', '90'))  # Default to 90 days if not set
+        self._env_retention_days = int(os.getenv('REQUESTS_RETENTION_PERIOD_IN_DAYS', '90'))
         self.change_stream_task = None  # Track the change stream task
         self._change_stream_started = False  # Track if change stream has been started
 
@@ -187,6 +187,19 @@ class RequestTracker:
             return True, request_id
         except Exception as e:
             return False, f"Failed to create request: {str(e)}"
+
+    @property
+    def retention_days(self) -> int:
+        """How long runs are kept: App Settings (requests.retention_days), else
+        REQUESTS_RETENTION_PERIOD_IN_DAYS, else 90 days."""
+        try:
+            from app.app_config_manager import ConfigManager
+            saved = ConfigManager.get_config("requests", "retention_days")
+            if isinstance(saved, int) and saved >= 7:
+                return saved
+        except Exception:
+            pass
+        return self._env_retention_days
 
     async def update_log_stream(self, request_id: str, log_group: str, log_stream: str) -> Tuple[bool, str]:
         try:

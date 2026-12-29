@@ -1,0 +1,51 @@
+{% extends "dashboard_base.html" %}
+{% block global_stats_styles %}
+{{ super() }}
+<style>
+  .as-group { margin-bottom: 16px; }
+  .as-group .card-header { padding: 8px 14px; }
+  .as-group .card-title { font-size: 13px; font-weight: 700; }
+  .as-row { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 6px 24px; padding: 12px 14px;
+            border-bottom: 1px solid #eaeef2; align-items: start; }
+  .as-row:last-child { border-bottom: 0; }
+  .as-label { font-weight: 600; color: #252423; }
+  .as-help { color: #6e7781; font-size: 12px; margin-top: 2px; }
+  .as-source { font-size: 12px; margin-top: 6px; color: #6e7781; }
+  .as-source .tag { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+                    border: 1px solid; border-radius: 3px; padding: 0 4px; margin-right: 6px; }
+  .as-source .tag.qubiva { color: #0550ae; } .as-source .tag.helm, .as-source .tag.default { color: #57606a; }
+  .as-source .tag.locked { color: #9a6215; }
+  .as-control { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  .as-control .line { display: flex; gap: 6px; align-items: center; }
+  .as-control input[type=number] { width: 100px; }
+  .as-control .unit { color: #6e7781; }
+  .as-control .acts { display: flex; gap: 6px; }
+  .as-control button.home-action { cursor: pointer; }
+  .as-msg { font-size: 12px; }
+  .as-msg.ok { color: #2f855a; } .as-msg.bad { color: #c53030; }
+  @media (max-width: 767.98px) { .as-row { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block title %}App Settings - Qubiva Dashboard{% endblock %}
+{% block content %}
+<div class="container-fluid">
+  <div class="card-header card-secondary">
+    <div class="info-box bg-docs">
+      <span class="info-box-icon"><i class="fas fa-sliders-h"></i></span>
+      <div class="info-box-content">
+        <span class="info-box-text">Everyday settings you can change here instead of in Helm. Each starts from the value
+          Helm or Qubiva gives, and a change here applies within a minute, with no restart. Changes are recorded in the
+          audit log. Settings locked in Helm are shown but can't be changed.</span>
+      </div>
+    </div>
+    <h5 class="page-title">App Settings</h5>
+  </div><br />
+  <div id="as-loading" class="text-muted p-3"><i class="fas fa-circle-notch fa-spin mr-2"></i>Loadingâ€¦</div>
+  <div id="as-error" class="alert alert-light border d-none">App settings could not be loaded.</div>
+  <div id="as-groups"></div>
+</div>
+{% endblock %}
+{% block global_stats_scripts %}
+{{ super() }}
+<script src="{{ static_content_url }}/static/custom/js/app-settings.js?v=1"></script>
+{% endblock %}

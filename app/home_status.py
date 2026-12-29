@@ -559,7 +559,8 @@ async def _queue(db):
     cutoff = (_now() - STUCK_QUEUED).isoformat()
     stuck = await db["requests"].count_documents({"state": "queued", "requested_on": {"$lt": cutoff}})
     items.append(_item("queue", "Run queue", "warn" if stuck else "ok",
-                       f"{stuck} run{'s' if stuck != 1 else ''} queued for over 15 minutes" if stuck else "Nothing stuck"))
+                       f"{stuck} run{'s' if stuck != 1 else ''} queued for over 15 minutes" if stuck else "Nothing stuck",
+                       SETTINGS_URL))
 
     return items
 
@@ -587,7 +588,8 @@ def _ago(ts: float) -> str:
                                       (f"{s // 3600} h ago" if s < 86400 else f"{s // 86400} d ago"))
 
 
-WARM_HINT = "Runs wait for a new runner to start. Keeping 1–2 warm makes them start at once. Helm: {}.enabled and {}.poolSize"
+WARM_HINT = "Runs wait for a new runner to start. Keeping 1–2 warm makes them start at once."
+SETTINGS_URL = "/dashboard/app-settings"
 
 
 def warm_pools() -> List[dict]:
@@ -605,10 +607,10 @@ def warm_pools() -> List[dict]:
             continue
         if not target:
             off = not (mgr._get_pool_config() or {}).get("enabled", False)
-            out.append(_item(key, title, "warn", "Off" if off else "None kept warm", hint=WARM_HINT.format(helm, helm)))
+            out.append(_item(key, title, "warn", "Off" if off else "None kept warm", SETTINGS_URL, hint=WARM_HINT))
         else:
             state = "ok" if ready >= target else ("warn" if ready == 0 else "ok")
-            out.append(_item(key, title, state, f"{ready} of {target} ready"))
+            out.append(_item(key, title, state, f"{ready} of {target} ready", SETTINGS_URL))
     try:
         sm = deps.session_manager
         target = sm._get_pool_size() if deps.query_pool_wanted() else 0
@@ -616,10 +618,11 @@ def warm_pools() -> List[dict]:
         if not deps.is_analyst_ready() and not deps.mcp_enabled():
             out.append(_item("pool_query", "Warm query sessions", "off", "Not needed (no Cloud Analyst or MCP)"))
         elif not target:
-            out.append(_item("pool_query", "Warm query sessions", "warn", "None kept warm",
+            out.append(_item("pool_query", "Warm query sessions", "warn", "None kept warm", SETTINGS_URL,
                              hint="The first Cloud Analyst or MCP question waits for a session to start."))
         else:
-            out.append(_item("pool_query", "Warm query sessions", "ok" if ready else "warn", f"{ready} of {target} ready"))
+            out.append(_item("pool_query", "Warm query sessions", "ok" if ready else "warn", f"{ready} of {target} ready",
+                             SETTINGS_URL))
     except Exception:
         pass
     return out

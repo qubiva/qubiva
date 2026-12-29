@@ -29,7 +29,7 @@
     <link rel="stylesheet" href="{{ static_content_url }}/static/plugins/fontawesome-free/css/all.min.css">
     <link rel="stylesheet" href="{{ static_content_url }}/static/dist/css/adminlte.min.css">
     <link rel="stylesheet" href="{{ static_content_url }}/static/plugins/sweetalert2-theme-bootstrap-4/bootstrap-4.min.css">
-    <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/dashboard.css">
+    <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/dashboard.css?v=3">
     <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/command-palette.css?v=4">
     <script>
         let activeRequests = 0; // Tracks concurrent requests
@@ -599,6 +599,12 @@
                             </a>
                             <ul class="nav nav-treeview">
                                 <li class="nav-item" data-permission='["org_admin"]'>
+                                    <a href="/dashboard/app-settings" class="nav-link {% if request.url.path == '/dashboard/app-settings' %}nav-link-active{% endif %}">
+                                        <i class="fas fa-sliders-h nav-icon nav-icon-settings"></i>
+                                        <p>App Settings</p>
+                                    </a>
+                                </li>
+                                <li class="nav-item" data-permission='["org_admin"]'>
                                     <a href="/dashboard/manage-org-policy" class="nav-link {% if request.url.path == '/dashboard/manage-org-policy' %}nav-link-active{% endif %}">
                                         <i class="fas fa-shield-alt nav-icon nav-icon-org-policy"></i>
                                         <p>Manage Org Policy</p>
@@ -653,9 +659,10 @@
             
             </aside>
             <div class="content-wrapper">
-                {% if app_banner_message %}
+                {% set banner_text = app_banner() %}
+                {% if banner_text %}
                 <div class="alert alert-warning alert-dismissible fade show m-2 mb-0" role="alert" style="font-size: 0.85em;">
-                    <i class="fas fa-exclamation-triangle mr-2"></i>{{ app_banner_message }}
+                    <i class="fas fa-exclamation-triangle mr-2"></i>{{ banner_text }}
                     <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
                 </div>
                 {% endif %}
@@ -692,6 +699,7 @@
         <!-- Shared utilities (loaded before page-specific scripts) -->
         <script src="{{ static_content_url }}/static/custom/js/utils/url-helpers.js?v=3"></script>
         <script src="{{ static_content_url }}/static/custom/js/utils/variable-entry.js"></script>
+        <script src="{{ static_content_url }}/static/custom/js/utils/coverage.js?v=1"></script>
 
         {% block inventory_scripts %}{% endblock %}
         {% block projects_scripts %}{% endblock %}  
