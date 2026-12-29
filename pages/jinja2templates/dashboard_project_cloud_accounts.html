@@ -4,7 +4,7 @@
 
 {% block cloud_accounts_styles %}
     {{ super() }} <!-- Include base styles if needed -->
-    <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/cloud_accounts.css">
+    <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/cloud_accounts.css?v=2">
 {% endblock %}
 
 {% block content %}
@@ -13,58 +13,20 @@
         <h5 class="page-title">Cloud Accounts</h5>
     </div>
     <div class="card-body">
-        <form id="cloud-account-search-form" class="mb-3">
-            <div class="input-group">
-                <input type="search" id="cloud-account-search-box" class="form-control form-control-lg" placeholder="Search cloud accounts">
-                <div class="input-group-append">
-                    <button type="submit" id="cloud-account-search-button" class="btn btn-lg btn-default">
-                        <i class="fas fa-search"></i>
-                    </button>
-                </div>
-            </div>
-        </form>
-        <div class="d-flex justify-content-end">
-            <button class="btn btn-primary" id="newAccountBtn" style="white-space: nowrap;">
-                <i class="fas fa-plus me-1"></i>
-                Add Cloud Account
-            </button>
-        </div>
-        <br />
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <div class="d-flex gap-2">
+        <div class="ql-toolbar">
+            <form id="cloud-account-search-form">
                 <div class="input-group">
-                    <select id="filterDropdown" class="custom-select custom-select-sm form-control form-control-sm">
-                        <option value="all">All Platforms</option>
-                        <!-- Options will be populated dynamically -->
-                    </select>
+                    <input type="search" id="cloud-account-search-box" class="form-control" placeholder="Search cloud accounts by ID or cloud" aria-label="Search cloud accounts">
+                    <div class="input-group-append">
+                        <button type="submit" id="cloud-account-search-button" class="btn btn-default" aria-label="Search">
+                            <i class="fas fa-search"></i>
+                        </button>
+                    </div>
                 </div>
-                <div class="input-group">
-                    <select id="itemsPerPageSelect" class="custom-select custom-select-sm form-control form-control-sm">
-                        <option value="10">10 per page</option>
-                        <option value="20">20 per page</option>
-                        <option value="50">50 per page</option>
-                        <option value="100">100 per page</option>
-                    </select>
-                </div>
-            </div>
-            <div class="btn-group" role="group">
-                <a href="#" id="listViewBtn" class="btn btn-default">
-                    <i class="fas fa-list"></i>
-                </a>
-                <a href="#" id="gridViewBtn" class="btn btn-default active">
-                    <i class="fas fa-th-large"></i>
-                </a>
-            </div>
+            </form>
+            <a href="#" id="ca-add" class="home-action" hidden><i class="fas fa-plus"></i> Add cloud account</a>
         </div>
-        <div class="row" id="cloud-accounts-wrapper">
-            <!-- Cloud accounts will be dynamically rendered here -->
-        </div>
-        
-        <div id="pagination-container" class="mt-3 d-flex justify-content-center">
-            <nav>
-                <ul id="pagination" class="pagination pagination-sm justify-content-center mb-0"></ul>
-            </nav>
-        </div>
+        <div id="cloud-accounts-list"></div>
     </div>
     <!-- Delete Confirmation Modal -->
     <div class="modal fade" id="deleteConfirmationModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
@@ -120,5 +82,7 @@
 
 {% block cloud_accounts_scripts %}
     {{ super() }}
-    <script src="{{ static_content_url }}/static/custom/js/cloud_accounts.js"></script>
+    <script src="{{ static_content_url }}/static/custom/js/utils/list-page.js?v=3"></script>
+    <script src="{{ static_content_url }}/static/custom/js/utils/status-cells.js?v=1"></script>
+    <script src="{{ static_content_url }}/static/custom/js/cloud_accounts.js?v=2"></script>
 {% endblock %}

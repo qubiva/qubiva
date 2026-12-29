@@ -4,7 +4,7 @@
 
 {% block project_listing_styles %}
     {{ super() }} <!-- Include base styles if needed -->
-    <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/projects.css">
+    <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/projects.css?v=2">
 {% endblock %}
 
 {% block content %}
@@ -21,48 +21,25 @@
                 <span class="info-box-text">View all the projects you are a member of. The actions and operations you can perform within each project are determined by the permissions set by the project's administrator.</span>
             </div>
           </div>
-        <h5 class="page-title">Your Projects</h5>
+        <h5 class="page-title">My Projects</h5>
     </div><br />
     <div class="card-body">
-        <form id="project-search-form" class="mb-3">
-            <div class="input-group">
-                <input type="search" class="form-control form-control-lg" placeholder="Search my projects" id="qubiva-projects-search-box">
-                <div class="input-group-append">
-                    <button type="submit" class="btn btn-lg btn-default">
-                        <i class="fas fa-search"></i>
-                    </button>
+        <div class="ql-toolbar">
+            <form id="project-search-form">
+                <div class="input-group">
+                    <input type="search" class="form-control" placeholder="Search projects by name or description" id="qubiva-projects-search-box" aria-label="Search projects">
+                    <div class="input-group-append">
+                        <button type="submit" class="btn btn-default" aria-label="Search">
+                            <i class="fas fa-search"></i>
+                        </button>
+                    </div>
                 </div>
-            </div>
-        </form>
-        <div class="d-flex justify-content-end mb-3" data-permission='["org_project_create"]'>
-            <a href="/dashboard/projects/create" class="btn btn-primary" style="white-space: nowrap;">
-                <i class="fas fa-plus me-1"></i>
-                Create Cloud Project
+            </form>
+            <a href="/dashboard/projects/create" class="home-action" data-permission='["org_project_create"]'>
+                <i class="fas fa-plus"></i> Create project
             </a>
         </div>
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <div>
-                <label for="itemsPerPageSelect">Show</label>
-                <select id="itemsPerPageSelect" class="custom-select custom-select-sm form-control form-control-sm">
-                    <option value="6">6</option>
-                    <option value="12">12</option>
-                    <option value="24">24</option>
-                </select>
-                <label for="itemsPerPageSelect">entries</label>
-            </div>
-            <div class="btn-group" role="group">
-                <a href="#" id="listViewBtn" class="btn btn-default">
-                    <i class="fas fa-list"></i>
-                </a>
-                <a href="#" id="gridViewBtn" class="btn btn-default active">
-                    <i class="fas fa-th-large"></i>
-                </a>
-            </div>
-        </div>
-        <div class="row" id="qubiva-projects-wrapper"></div>
-        <nav>
-            <ul id="pagination" class="pagination pagination-sm justify-content-center mb-0"></ul>
-        </nav>
+        <div id="projects-list"></div>
     </div>
 
     <!-- Delete Confirmation Modal -->
@@ -119,5 +96,6 @@
 
 {% block projects_scripts %}
     {{ super() }} <!-- Include base scripts if needed -->
-    <script src="{{ static_content_url }}/static/custom/js/projects.js?v=2"></script>  
+    <script src="{{ static_content_url }}/static/custom/js/utils/list-page.js?v=3"></script>
+    <script src="{{ static_content_url }}/static/custom/js/projects.js?v=5"></script>
 {% endblock %}

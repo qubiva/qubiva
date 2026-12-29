@@ -34,6 +34,7 @@ from app.deps import (
 )
 
 # Import all route modules
+from app.routes import lists as lists_routes
 from app.routes import (
     health,
     home,
@@ -505,6 +506,7 @@ app.include_router(mcp.router)
 app.include_router(audit.router)
 app.include_router(home.router)
 app.include_router(app_settings.router)
+app.include_router(lists_routes.router)
 
 
 if __name__ == "__main__":

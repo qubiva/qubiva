@@ -85,7 +85,7 @@
         <div class="card-body" style="display: none;">
           <p class="text-muted mb-3">Specify directory paths within the repository for each feature. These serve as defaults and can be overridden per workspace.</p>
           <div class="form-group">
-            <label for="terraform-config-path">Terraform Configuration Path</label>
+            <label for="terraform-config-path">{{ iac_engine_name() }} Configuration Path</label>
             <input type="text" id="terraform-config-path" class="form-control form-control-sm"
                 placeholder="e.g. infra/terraform" autocomplete="off" data-lpignore="true" data-form-type="other">
             <small class="form-text text-muted">Directory containing your .tf files</small>

@@ -18,13 +18,14 @@
         return Math.round(s / 86400) + ' d ago';
     }
     function shown(s, v) {
+        if (s.kind === 'secret') return s.is_set ? 'set' : 'not set';
         if (s.kind === 'bool') return v ? 'On' : 'Off';
         if (s.kind === 'text') return v ? '“' + v + '”' : 'none';
         return v + (s.unit ? ' ' + s.unit : '');
     }
 
     var ICONS = { 'Warm runners': 'fas fa-fire', 'Runs': 'fas fa-play-circle', 'Dashboard': 'fas fa-tachometer-alt',
-        'History': 'fas fa-history', 'Appearance': 'fas fa-bullhorn' };
+        'History': 'fas fa-history', 'Appearance': 'fas fa-bullhorn', 'Cloud Analyst': 'fas fa-robot' };
 
     function source(s) {
         if (s.source === 'locked') {
@@ -35,13 +36,28 @@
             return '<span class="tag qubiva">Set here</span>by ' + esc(s.by || 'someone') + ', ' + esc(ago(s.at)) +
                 ' · without it: ' + esc(shown(s, s.without_override));
         }
+        if (s.source === 'env') {
+            return '<span class="tag locked">Set in Helm</span>' + esc(s.env) + ' is set, and that key is used. ' +
+                'Change it in Helm' + (s.helm ? ' (' + esc(s.helm) + ')' : '') + '.';
+        }
         if (s.source === 'helm') return '<span class="tag helm">From Helm</span>' + (s.helm ? esc(s.helm) : '');
         return '<span class="tag default">Qubiva default</span>';
     }
 
     function control(s) {
-        var dis = s.source === 'locked' ? ' disabled' : '';
+        var dis = s.source === 'locked' || s.source === 'env' ? ' disabled' : '';
         var input;
+        if (s.kind === 'secret') {
+            // write-only: the value is never sent to the page
+            if (s.source === 'env') return '<div class="as-control"><span class="as-secret-state"><i class="fas fa-lock mr-1"></i>Set in Helm</span></div>';
+            input = '<div class="line"><input type="password" class="form-control form-control-sm as-input" id="as-' + esc(s.key) +
+                '" autocomplete="new-password" maxlength="' + esc(s.max_length) + '" placeholder="' +
+                (s.is_set ? 'A key is set. Enter a new one to replace it' : 'Not set') + '" aria-label="' + esc(s.label) + '"></div>';
+            var sacts = '<div class="acts"><button type="button" class="home-action as-save" disabled>Save</button>' +
+                (s.source === 'qubiva' ? '<button type="button" class="home-action as-reset" title="Remove the key saved here">Remove</button>' : '') +
+                '</div>';
+            return '<div class="as-control">' + input + sacts + '<div class="as-msg" role="status"></div></div>';
+        }
         if (s.kind === 'bool') {
             input = '<div class="custom-control custom-switch"><input type="checkbox" class="custom-control-input as-input" id="as-' +
                 esc(s.key) + '"' + (s.value ? ' checked' : '') + dis + '><label class="custom-control-label" for="as-' + esc(s.key) +
@@ -54,7 +70,11 @@
             input = '<input type="text" class="form-control form-control-sm as-input" id="as-' + esc(s.key) + '" maxlength="' +
                 esc(s.max_length) + '" value="' + esc(s.value) + '"' + dis + ' aria-label="' + esc(s.label) + '">';
         }
-        var acts = s.source === 'locked' ? '' : '<div class="acts"><button type="button" class="home-action as-save" disabled>Save</button>' +
+        // a switch saves when flipped (no Save button for an on/off setting)
+        var acts = s.source === 'locked' ? '' : s.kind === 'bool'
+            ? '<div class="acts">' + (s.source === 'qubiva' ? '<button type="button" class="home-action as-reset" title="Back to ' +
+                esc(shown(s, s.without_override)) + '">Reset</button>' : '') + '</div>'
+            : '<div class="acts"><button type="button" class="home-action as-save" disabled>Save</button>' +
             (s.source === 'qubiva' ? '<button type="button" class="home-action as-reset" title="Back to ' +
                 esc(shown(s, s.without_override)) + '">Reset</button>' : '') + '</div>';
         return '<div class="as-control">' + input + acts + '<div class="as-msg" role="status"></div></div>';
@@ -110,11 +130,13 @@
             });
     }
 
-    $(document).on('input change', '.as-input', function () {
+    $(document).on('input change', '.as-input', function (e) {
         var $row = $(this).closest('.as-row'), s = settings.find(function (x) { return x.key === $row.data('key'); });
         if (s.kind === 'bool') $row.find('.custom-control-label').text(this.checked ? 'On' : 'Off');
         var v = valueOf($row, s);
-        var changed = s.kind === 'int' ? String(v) !== String(s.value) : v !== s.value;
+        if (s.kind === 'bool') { if (e.type === 'change' && v !== s.value) send($row, 'PUT', { value: v }); return; }
+        var changed = s.kind === 'secret' ? !!String(v).trim()
+            : s.kind === 'int' ? String(v) !== String(s.value) : v !== s.value;
         $row.find('.as-save').prop('disabled', !changed);
         $row.find('.as-msg').removeClass('ok bad').text('');
     });

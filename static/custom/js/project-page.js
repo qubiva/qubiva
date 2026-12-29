@@ -28,43 +28,20 @@
     function action(href, text, perm) {
         return '<a href="' + esc(href) + '" class="home-action">' + (perm ? '<i class="fas fa-plus"></i> ' : '') + esc(text) + '</a>';
     }
-    // a status cell: tone (ok | warn | bad | muted) and words
-    function cell(tone, text, title) {
-        var icon = { ok: 'fas fa-check-circle', warn: 'fas fa-exclamation-triangle', bad: 'fas fa-times-circle',
-            muted: 'fas fa-minus-circle', wait: 'fas fa-pause-circle' }[tone] || 'fas fa-minus-circle';
-        return '<span class="pp-cell ' + tone + '"' + (title ? ' title="' + esc(title) + '"' : '') + '><i class="' + icon +
-            '"></i>' + esc(text) + '</span>';
+    // a section shows its first rows (the list page's order); "View all N" only when there are more
+    function viewAll(href, shown, total) {
+        return total > shown ? '<a href="' + esc(href) + '" class="home-action pp-view-all">View all ' +
+            esc(total.toLocaleString()) + ' <i class="fas fa-chevron-right"></i></a>' : '';
     }
-
-    var INVENTORY = {
-        current: function (r) { return cell('ok', ago(r.last_good) || 'up to date'); },
-        stale: function (r) { return cell('warn', 'out of date', r.last_good ? 'last good discovery ' + ago(r.last_good) : ''); },
-        failed: function () { return cell('bad', 'failed'); },
-        never: function () { return cell('muted', 'never discovered'); },
-        running: function () { return cell('muted', 'running'); },
-        excluded: function () { return cell('muted', 'excluded from check'); },
-    };
-    var COMPLIANCE = {
-        passing: function (r) { return cell('ok', 'passing', r.newest ? 'latest result ' + ago(r.newest) : ''); },
-        violations: function (r) { return cell('bad', 'violations', (r.violations || []).join(', ')); },
-        couldnt_run: function () { return cell('bad', 'couldn’t run'); },
-        unknown: function () { return cell('warn', 'result unknown'); },
-        stale: function () { return cell('warn', 'out of date'); },
-        never: function () { return cell('muted', 'never benchmarked'); },
-        excluded: function () { return cell('muted', 'excluded from check'); },
-    };
-    function alertsCell(a) {
-        if (a.status === 'broken') return cell('bad', 'forwarding broken');
-        if (a.open) return cell('warn', plural(a.open, 'open alert'));
-        if (a.status === 'unmonitored') return cell('muted', 'not sending');
-        if (a.status === 'excluded') return cell('muted', 'excluded from check');
-        return cell('ok', 'none open');
-    }
+    // status cells: shared with the list pages (utils/status-cells.js)
+    var st = Qubiva.accountStatus, cell = st.cell;
 
     function renderAccounts(d) {
         var $c = $('#pp-accounts').removeClass('d-none');
-        $('#pp-accounts-count').text('(' + d.accounts.length + ')');
-        $('#pp-accounts-tools').html(d.can.add_account ? action(base + '/cloud_accounts/create', 'Add cloud account', true) : '');
+        var accTotal = d.accounts_total != null ? d.accounts_total : d.accounts.length;
+        $('#pp-accounts-count').text('(' + accTotal.toLocaleString() + ')');
+        $('#pp-accounts-tools').html(viewAll(base + '/cloud_accounts', d.accounts.length, accTotal) +
+            (d.can.add_account ? action(base + '/cloud_accounts/create', 'Add cloud account', true) : ''));
         if (!d.accounts.length) {
             $('#pp-accounts-list').html('<div class="home-empty"><i class="fas fa-cloud"></i>No cloud accounts yet.</div>');
             return;
@@ -76,17 +53,17 @@
             var name = '<a href="' + esc(a.url) + '" class="pp-name">' + esc(a.account) + '</a>';
             var cloud = '<span class="pp-cloud">' + esc((a.cloud_platform || '').toUpperCase()) + '</span>';
             if (!detailed) return '<div class="pp-row acc-basic">' + name + cloud + '</div>';
-            var inv = (INVENTORY[a.inventory.status] || INVENTORY.never)(a.inventory);
-            var cmp = (COMPLIANCE[a.compliance.status] || COMPLIANCE.never)(a.compliance);
+            var inv = st.inventory(a.inventory);
+            var cmp = st.compliance(a.compliance);
             var needs = d.can.edit_account ? '<button type="button" class="pp-expand pp-needs" data-i="' + i +
                 '" aria-expanded="false" aria-controls="pp-needs-' + i + '" title="Coverage checks for this account" ' +
                 'aria-label="Coverage checks for ' + esc(a.account) + '"><i class="fas fa-chevron-right"></i></button>' : '';
             return '<div class="pp-row acc">' + name + cloud +
                 '<a href="' + esc(a.url) + '" class="pp-link" data-label="Inventory">' + inv + '</a>' +
                 '<a href="' + esc(a.url) + '" class="pp-link" data-label="Compliance">' + cmp + '</a>' +
-                '<a href="' + esc(a.url) + '/alerts" class="pp-link" data-label="Alerts">' + alertsCell(a.alerts) + '</a>' +
+                '<a href="' + esc(a.url) + '/alerts" class="pp-link" data-label="Alerts">' + st.alerts(a.alerts) + '</a>' +
                 '<a href="' + esc(a.url) + '/scheduled_runs" class="pp-link" data-label="Schedules">' +
-                (a.schedules ? cell('ok', a.schedules + ' active') : cell('muted', 'none')) + '</a>' +
+                st.schedules(a.schedules) + '</a>' +
                 '<span class="pp-acts">' + needs + '</span></div>' +
                 '<div class="pp-needs-row d-none" id="pp-needs-' + i + '"></div>';
         }).join('');
@@ -95,11 +72,12 @@
         d.accounts.forEach(function (a, i) { if (openRows[a.cloud_platform + '/' + a.account]) openNeeds(i, false); });
     }
 
-    var RUN = { ok: ['ok', 'last run succeeded'], failing: ['bad', 'latest run failed'], never: ['muted', 'not run in 90 days'] };
     function renderWorkspaces(d) {
         $('#pp-workspaces').removeClass('d-none');
-        $('#pp-workspaces-count').text('(' + d.workspaces.length + ')');
-        $('#pp-workspaces-tools').html(d.can.create_workspace ? action(base + '/workspaces/create', 'Create workspace', true) : '');
+        var wsTotal = d.workspaces_total != null ? d.workspaces_total : d.workspaces.length;
+        $('#pp-workspaces-count').text('(' + wsTotal.toLocaleString() + ')');
+        $('#pp-workspaces-tools').html(viewAll(base + '/workspaces', d.workspaces.length, wsTotal) +
+            (d.can.create_workspace ? action(base + '/workspaces/create', 'Create workspace', true) : ''));
         if (!d.workspaces.length) {
             $('#pp-workspaces-list').html('<div class="home-empty"><i class="fas fa-cube"></i>No workspaces yet.</div>');
             return;
@@ -108,15 +86,7 @@
         var head = '<div class="pp-row pp-head ' + (runs ? 'ws' : 'ws-basic') + '"><span>Workspace</span>' + (runs ? '<span>Last run</span>' : '') +
             '<span>Repository</span><span>Account</span><span>' + esc(d.engine) + '</span></div>';
         var rows = d.workspaces.map(function (w) {
-            var last = '';
-            if (runs) {
-                var lr = w.last_run;
-                if (lr && lr.waiting) last = cell('wait', 'waiting for approval');
-                else if (lr) last = cell(RUN[lr.status][0], (lr.status === 'never' ? RUN.never[1] : RUN[lr.status][1]) +
-                    (lr.at && lr.status !== 'never' ? ' · ' + ago(lr.at) : ''));
-                else last = cell('muted', 'not run');
-                last = '<a href="' + esc(w.url) + '" class="pp-link" data-label="Last run">' + last + '</a>';
-            }
+            var last = runs ? '<a href="' + esc(w.url) + '" class="pp-link" data-label="Last run">' + st.lastRun(w.last_run) + '</a>' : '';
             return '<div class="pp-row ' + (runs ? 'ws' : 'ws-basic') + '"><a href="' + esc(w.url) + '" class="pp-name">' + esc(w.workspace) +
                 '</a>' + last + '<span data-label="Repository">' + esc(w.repository || '—') + '</span><span data-label="Account">' +
                 esc(w.account || '—') + '</span><span data-label="' + esc(d.engine) + '">' + esc(w.version || '—') + '</span></div>';
@@ -125,12 +95,15 @@
     }
 
     function renderRepos(d) {
-        $('#pp-repos-count').text('(' + d.repositories.length + ')');
-        $('#pp-repos-tools').html(d.can.link_repo ? action(base + '/git_repos/add', 'Link', true) : '');
+        var repoTotal = d.repositories_total != null ? d.repositories_total : d.repositories.length;
+        $('#pp-repos-count').text('(' + repoTotal.toLocaleString() + ')');
+        $('#pp-repos-tools').html(viewAll(base + '/git_repos', d.repositories.length, repoTotal) +
+            (d.can.link_repo ? action(base + '/git_repos/add', 'Link', true) : ''));
         $('#pp-repos-list').html(d.repositories.length ? d.repositories.map(function (r) {
             return '<a class="home-row" href="' + base + '/git_repos"><span class="ic info"><i class="fab fa-github"></i></span>' +
                 '<span class="main"><div class="title">' + esc(r.repository) + '</div><div class="sub">' + esc(r.branch || 'default branch') +
-                '</div></span><span class="side">' + (r.used_by ? esc(plural(r.used_by, 'workspace')) : 'not used by a workspace') + '</span></a>';
+                '</div></span><span class="side">' + esc([r.used_by ? plural(r.used_by, 'workspace') : '',
+                    r.schedules ? plural(r.schedules, 'schedule') : ''].filter(Boolean).join(' \u00b7 ') || 'not used') + '</span></a>';
         }).join('') : '<div class="home-empty"><i class="fab fa-github"></i>No repositories linked.</div>');
     }
 
@@ -158,7 +131,7 @@
                 d.roles.map(function (r) { return '<span class="pp-more-item" role="menuitem"><i class="fas fa-user-shield"></i>' + esc(r) + '</span>'; }).join('') +
                 '</span></span>';
         }
-        $('#pp-head-right').html('<span class="pp-roles" aria-label="Your roles"><span class="pp-roles-label">Your roles</span>' +
+        $('#pp-head-right').html('<span class="pp-roles" aria-label="My roles"><span class="pp-roles-label">My roles</span>' +
             roles + '</span>' + (d.can.edit_project ? action(base + '/edit', 'Edit project') : ''));
         $('#pp-sub').text([d.description, plural(d.members, 'member')].filter(Boolean).join(' · '));
     }

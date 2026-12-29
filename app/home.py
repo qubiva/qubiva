@@ -165,9 +165,9 @@ async def alerts(db, access: Access, scope: Optional[str]) -> dict:
     return {"items": items, "total": totals.get("groups", 0), "alerts": totals.get("alerts", 0)}
 
 
-async def _latest_finished(db, match: dict, key: dict) -> List[dict]:
+async def _latest_finished(db, match: dict, key: dict, limit: Optional[int] = MAX_ITEMS) -> List[dict]:
     """The latest finished run per target, and how many of the target's runs in the
-    window failed; only targets whose latest run failed."""
+    window failed; only targets whose latest run failed. limit=None: all of them (for counts)."""
     since = (_now() - timedelta(days=FAILURE_WINDOW_DAYS)).isoformat()
     pipeline = [
         {"$match": {**match, "requested_on": {"$gte": since}, "state": {"$in": FINISHED_STATES}}},
@@ -176,8 +176,7 @@ async def _latest_finished(db, match: dict, key: dict) -> List[dict]:
                     "failures": {"$sum": {"$cond": [{"$in": ["$state", FAILED_STATES]}, 1, 0]}}}},
         {"$match": {"run.state": {"$in": FAILED_STATES}}},
         {"$sort": {"run.requested_on": -1}},
-        {"$limit": MAX_ITEMS},
-    ]
+    ] + ([{"$limit": limit}] if limit else [])
     return await db["requests"].aggregate(pipeline).to_list(None)
 
 
@@ -452,7 +451,7 @@ async def checklist(db, access: Access, scope: Optional[str], collapsed: bool) -
 ATTENTION_ORDER = {"review_destroy": 0, "review": 1, "alerts": 2, "compliance": 3, "failure": 4, "coverage": 5,
                    "token": 6, "task": 7}
 SOURCE_LABELS = {"reviews": "Plan reviews", "alerts": "Alerts", "compliance": "Compliance", "failures": "Failed runs",
-                 "coverage": "Discovery coverage", "tokens": "Your API tokens", "tasks": "Tasks"}
+                 "coverage": "Discovery coverage", "tokens": "My API tokens", "tasks": "Tasks"}
 
 
 def _reason(item: dict) -> str:

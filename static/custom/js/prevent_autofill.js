@@ -53,9 +53,24 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     
+    // Search boxes on the page at load: browsers fill them with a saved sign-in email (the
+    // list then shows everything under a box that says otherwise). Read-only until clicked,
+    // like the fields above. Only at load: a box added later (the Ctrl+K search) is focused
+    // as it opens and must not be made read-only under the cursor.
+    function guardSearchBoxes() {
+        document.querySelectorAll('input[type="search"]').forEach(function (input) {
+            if (input.hasAttribute('readonly') || input.disabled || input === document.activeElement) return;
+            input.setAttribute('readonly', 'true');
+            input.setAttribute('data-autofill-readonly', 'true');
+            input.setAttribute('autocomplete', 'off');
+            input.addEventListener('focus', function () { this.removeAttribute('readonly'); }, { once: true });
+        });
+    }
+
     // Apply both methods
     preventAutofill();
     addDummyFields();
+    guardSearchBoxes();
     
     // Handle dynamic content
     const observer = new MutationObserver(function(mutations) {

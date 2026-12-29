@@ -20,7 +20,6 @@ from app.deps import (
     chat_manager,
     session_manager,
     schema_registry,
-    ConfigManager,
 )
 from app.models import Models
 from app.auth_helpers import authenticate_http_user
@@ -109,9 +108,11 @@ async def create_analyst_conversation(
     user: dict = Depends(authenticate_http_user),
 ):
     """Create a new analyst conversation and start a query session pod."""
-    analyst_config = ConfigManager.get_config("cloud_analyst") or {}
-    if not analyst_config.get("enabled", False):
+    from app.deps import analyst_enabled, analyst_missing
+    if not analyst_enabled():
         raise HTTPException(status_code=503, detail="Cloud Analyst is not enabled")
+    if analyst_missing():
+        raise HTTPException(status_code=503, detail="Cloud Analyst is not set up: it needs " + ", ".join(analyst_missing()))
 
     try:
         conversation_id = await chat_manager.create_conversation(

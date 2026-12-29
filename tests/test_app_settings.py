@@ -85,3 +85,66 @@ def test_banner_and_run_history_follow_the_settings(monkeypatch):
     monkeypatch.setattr(ConfigManager, "_config", {})
     monkeypatch.setenv("APP_BANNER_MESSAGE", "from the environment")
     assert app_banner() == "from the environment"
+
+
+# --- secrets, job cleanup, the Cloud Analyst switch -------------------------------------------
+
+class _FakeCrypt:
+    @staticmethod
+    def encrypt_data(text):
+        return "ENC(" + text[::-1] + ")"
+
+    @staticmethod
+    def decrypt_data(stored):
+        return stored[4:-1][::-1] if stored and stored.startswith("ENC(") else "DECRYPTION_FAILED"
+
+
+def test_a_secret_is_stored_encrypted_applied_decrypted_and_never_described(monkeypatch):
+    import app.deps as deps
+    monkeypatch.setattr(deps, "project_manager", _FakeCrypt)
+    key = s.BY_KEY["cloud_analyst.llm.api_key"]
+    assert s.clean(key, " sk-abc123 ") == "sk-abc123"
+    for bad in ("", "has space", "x" * 501):
+        with pytest.raises(s.InvalidValue):
+            s.clean(key, bad)
+    stored = s._encrypt("sk-abc123")
+    assert "sk-abc123" not in stored
+    config = s.apply({"cloud_analyst": {"llm": {"api_key_env": "QUBIVA_TEST_NO_SUCH_ENV"}}},
+                     {"cloud_analyst.llm.api_key": {"value": stored, "by": "root", "at": "2026-12-29T00:00:00+00:00"}})
+    assert config["cloud_analyst"]["llm"]["api_key"] == "sk-abc123"        # the app can use it
+    row = next(r for r in s.describe({}, {}, config, {"cloud_analyst.llm.api_key": {"value": stored}})
+               if r["key"] == "cloud_analyst.llm.api_key")
+    assert row["value"] is None and row["without_override"] is None and row["is_set"] is True
+    assert "sk-abc123" not in repr(row) and stored not in repr(row)
+    # a value that can't be decrypted is left out, not used
+    assert "api_key" not in s.apply({"cloud_analyst": {"llm": {}}}, {"cloud_analyst.llm.api_key": {"value": "garbage"}})["cloud_analyst"]["llm"]
+
+
+def test_helms_key_wins_and_the_page_says_so(monkeypatch):
+    monkeypatch.setenv("QUBIVA_TEST_LLM_KEY", "from-helm")
+    config = {"cloud_analyst": {"llm": {"api_key_env": "QUBIVA_TEST_LLM_KEY"}}}
+    key = s.BY_KEY["cloud_analyst.llm.api_key"]
+    assert s.env_wins(key, config) == "QUBIVA_TEST_LLM_KEY"
+    row = next(r for r in s.describe({}, {}, config, {}) if r["key"] == key.key)
+    assert row["source"] == "env" and row["is_set"] is True and row["value"] is None
+
+
+def test_finished_job_cleanup_comes_from_app_settings_else_helm(monkeypatch):
+    from app.app_config_manager import ConfigManager
+    monkeypatch.setattr(ConfigManager, "get_config", classmethod(lambda cls, *keys: None))
+    assert s.finished_job_ttl_seconds(3600) == 3600                          # Helm's env value, via the executor
+    monkeypatch.setattr(ConfigManager, "get_config", classmethod(lambda cls, *keys: 15))
+    assert s.finished_job_ttl_seconds(3600) == 900
+
+
+def test_the_cloud_analyst_needs_switching_on_not_just_a_model(monkeypatch):
+    import app.deps as deps
+    from app.app_config_manager import ConfigManager
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    conf = {"cloud_analyst": {"enabled": False, "llm": {"provider": "openai", "model": "m", "api_key": "k"}}}
+    monkeypatch.setattr(ConfigManager, "get_config", classmethod(lambda cls, *keys: conf.get(keys[0]) if keys else conf))
+    assert deps.analyst_missing() == [] and not deps.is_analyst_ready()        # a model alone: still off
+    conf["cloud_analyst"]["enabled"] = True
+    assert deps.is_analyst_ready()
+    conf["cloud_analyst"]["llm"] = {"provider": "openai"}
+    assert deps.analyst_missing() == ["a model", "an API key"] and not deps.is_analyst_ready()

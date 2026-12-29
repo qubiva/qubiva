@@ -27,8 +27,8 @@ data:
       "settings": {
         "locked": {{ ((.Values.settings | default dict).locked | default list) | toJson }}
       },
-      {{- if .Values.cloudAnalyst.llm.provider }}
       "cloud_analyst": {
+        {{- if .Values.cloudAnalyst.llm.provider }}
         "llm": {
           "provider": {{ .Values.cloudAnalyst.llm.provider | quote }},
           "model": {{ .Values.cloudAnalyst.llm.model | quote }},
@@ -41,9 +41,14 @@ data:
           "idle_timeout_seconds": 900,
           "query_timeout_seconds": 120,
           "max_result_rows": 500
-        }
+        },
+        {{- else }}
+        "llm": {
+          "api_key_env": {{ .Values.cloudAnalyst.llm.apiKeyEnv | default "LLM_API_KEY" | quote }}
+        },
+        {{- end }}
+        "enabled": {{ .Values.cloudAnalyst.enabled | default false }}
       },
-      {{- end }}
       {{- if .Values.aiGateway.enabled }}
       "ai_governance": {
         "enabled": true,

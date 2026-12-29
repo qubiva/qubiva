@@ -351,7 +351,7 @@ $(function () {
             },
             error: function(xhr) {
                 console.error("Error initiating Terraform execution:", xhr);
-                let errorMessage = 'Failed to initiate Terraform execution';
+                let errorMessage = 'Failed to start the ' + (window.QubivaEngine || 'OpenTofu') + ' run';
                 
                 // Handle array of validation error messages from API
                 if (xhr.responseJSON && xhr.responseJSON.detail) {
@@ -405,8 +405,8 @@ $(function () {
                     // No toast: this repeats on every refresh and isn't an error the user can fix.
                     $('#terraform-runs-list').html('<div class="p-3 text-center text-muted"><i class="fas fa-lock mr-1"></i>You don\'t have permission to view runs in this workspace.</div>');
                 } else {
-                    $('#terraform-runs-list').html('<div class="p-3 text-center">Failed to load Terraform runs</div>');
-                    toastr.error(Qubiva.extractError(xhr, 'Failed to load Terraform runs'), 'Error');
+                    $('#terraform-runs-list').html('<div class="p-3 text-center">Failed to load runs</div>');
+                    toastr.error(Qubiva.extractError(xhr, 'Failed to load runs'), 'Error');
                 }
                 if (callback) callback(false);
             }
@@ -421,7 +421,7 @@ $(function () {
         
         if (!runs || runs.length === 0) {
             console.log("No runs found");
-            $runsList.html('<div class="p-3 text-center">No Terraform runs found</div>');
+            $runsList.html('<div class="p-3 text-center">No runs yet</div>');
             return;
         }
         
