@@ -6,6 +6,7 @@ from datetime import datetime
 from onelogin.saml2.auth import OneLogin_Saml2_Auth
 import os
 from app.app_config_manager import ConfigManager
+from app import saml_attributes
 
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
@@ -163,28 +164,10 @@ class SSOManager:
             logger.error(f"Failed to process SAML response: {str(e)}")
             return False, f"SAML processing failed: {str(e)}", None
 
-    NAME_CLAIMS = [
-        'http://schemas.microsoft.com/identity/claims/displayname',   # Entra ID
-        'displayName', 'displayname', 'name', 'urn:oid:2.16.840.1.113730.3.1.241',
-    ]
-    GIVEN_CLAIMS = ['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname', 'givenName', 'firstName',
-                    'first_name', 'urn:oid:2.5.4.42']
-    SURNAME_CLAIMS = ['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname', 'surname', 'sn', 'lastName',
-                      'last_name', 'urn:oid:2.5.4.4']
-
     def _extract_name_from_saml(self, attributes: Dict, sso_config: Dict) -> str:
-        """The person's name, if the identity provider sends one: a mapped attribute
-        (attribute_mapping.name), a display name, or given name and surname. Never the email."""
-        from app.managers.user_manager import clean_display_name
+        """The person's name, if the identity provider sends one (see app.saml_attributes)."""
         try:
-            custom = (sso_config.get('attribute_mapping') or {}).get('name')
-            for claim in ([custom] if custom else []) + self.NAME_CLAIMS:
-                value = clean_display_name(self._extract_attribute(attributes, claim))
-                if value and '@' not in value:
-                    return value
-            given = next((v for v in (self._extract_attribute(attributes, c) for c in self.GIVEN_CLAIMS) if v), '')
-            surname = next((v for v in (self._extract_attribute(attributes, c) for c in self.SURNAME_CLAIMS) if v), '')
-            return clean_display_name(f"{given} {surname}")
+            return saml_attributes.display_name(attributes, sso_config)
         except Exception as e:
             logger.debug(f"No name in the SAML response: {e}")
             return ''
@@ -303,15 +286,7 @@ class SSOManager:
 
     def _extract_attribute(self, attributes: Dict, attribute_name: str, default: str = None) -> Optional[str]:
         """Extract single attribute value from SAML attributes."""
-        if not attribute_name or not attributes:
-            return default
-
-        attr_value = attributes.get(attribute_name, [])
-        if isinstance(attr_value, list) and len(attr_value) > 0:
-            return attr_value[0]
-        elif isinstance(attr_value, str):
-            return attr_value
-        return default
+        return saml_attributes.first_value(attributes, attribute_name, default)
 
     def _extract_attribute_list(self, attributes: Dict, attribute_name: str) -> list:
         """Extract list of values from SAML attributes."""

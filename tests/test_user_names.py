@@ -1,6 +1,6 @@
 """Display names: cleaned when typed or sent by the identity provider, never the email."""
 from app.managers.user_manager import clean_display_name
-from app.sso_manager import SSOManager
+from app.saml_attributes import display_name
 
 
 def test_clean_display_name():
@@ -11,8 +11,7 @@ def test_clean_display_name():
 
 
 def _name(attributes, config=None):
-    manager = SSOManager.__new__(SSOManager)
-    return manager._extract_name_from_saml(attributes, config or {})
+    return display_name(attributes, config or {})
 
 
 def test_name_from_the_identity_provider():
