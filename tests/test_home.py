@@ -331,7 +331,7 @@ async def test_pages_follow_their_declared_permissions(db):
     from app.app import app
     viewer = Searcher(db, access("viewer"), app, current_project="pay")
     titles = {r["title"] for r in viewer.pages("", None)}
-    assert {"Dashboard", "Your Projects", "Workspaces", "Tasks"} <= titles
+    assert {"Dashboard", "My Projects", "Workspaces", "Tasks"} <= titles
     assert not titles & {"Manage Users", "Audit Log", "AI Governance", "Edit Project", "Create Workspace",
                          "Cloud Credentials", "Service Tokens"}
     admin_titles = {r["title"] for r in Searcher(db, access("root", ["org_admin"]), app, "pay").pages("", None)}
@@ -512,7 +512,8 @@ async def test_project_page_shows_what_each_role_may_see(db):
     assert not viewer["accounts_detailed"] and "inventory" not in viewer["accounts"][0]   # names only
     assert "credentials" not in viewer and not viewer["runs_visible"]
     assert viewer["workspaces"][0]["last_run"] is None
-    assert viewer["repositories"] == [{"repository": "infra", "branch": "main", "used_by": 1}]
+    assert [{k: r[k] for k in ("repository", "branch", "used_by")} for r in viewer["repositories"]] ==         [{"repository": "infra", "branch": "main", "used_by": 1}]
+    assert viewer["repositories"][0]["workspaces_url"].endswith("/workspaces?q=infra")
     cloud = await page_for(access("cloud"))
     assert cloud["accounts_detailed"]
     row = next(a for a in cloud["accounts"] if a["account"] == "111")

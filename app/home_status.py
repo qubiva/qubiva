@@ -505,8 +505,14 @@ async def _mcp(db):
 async def _analyst(db):
     from app import deps
     items = []
-    items.append(_item("analyst", "Cloud Analyst", "ok" if deps.is_analyst_ready() else "off",
-                       "Model set up" if deps.is_analyst_ready() else "No model set up", "/dashboard/ai-governance"))
+    if not deps.analyst_enabled():
+        items.append(_item("analyst", "Cloud Analyst", "off", "Off", "/dashboard/app-settings#cloud_analyst.enabled"))
+    elif deps.analyst_missing():
+        items.append(_item("analyst", "Cloud Analyst", "warn", "On, but needs " + ", ".join(deps.analyst_missing()),
+                           "/dashboard/app-settings#cloud_analyst.llm.provider",
+                           hint="Nobody sees the Cloud Analyst until it is set up."))
+    else:
+        items.append(_item("analyst", "Cloud Analyst", "ok", "Ready", "/dashboard/app-settings#cloud_analyst.enabled"))
 
     return items
 

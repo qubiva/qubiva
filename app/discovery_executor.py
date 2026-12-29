@@ -4,6 +4,7 @@ import traceback
 import asyncio
 from datetime import datetime, timedelta, timezone
 from kubernetes import client as k8s_client, config as k8s_config
+from app.app_settings import finished_job_ttl_seconds
 
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
@@ -415,7 +416,7 @@ class DiscoveryJobTrigger:
                         )
                     ),
                     backoff_limit=0,
-                    ttl_seconds_after_finished=self.job_ttl_seconds,
+                    ttl_seconds_after_finished=finished_job_ttl_seconds(self.job_ttl_seconds),
                 )
             )
 

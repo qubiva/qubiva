@@ -3,7 +3,7 @@
 {% block global_stats_styles %}
 {{ super() }}
 <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/home.css?v=17">
-<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/project-page.css?v=9">
+<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/project-page.css?v=10">
 {% endblock %}
 
 {% block title %}{{ project_name }} - Qubiva Dashboard{% endblock %}
@@ -68,7 +68,7 @@
     </div>
     <div class="col-lg-4 d-flex">
       <div class="card home-card flex-fill d-none" id="home-tasks">
-        <div class="card-header"><h3 class="card-title"><i class="fas fa-tasks mr-2"></i>Your tasks
+        <div class="card-header"><h3 class="card-title"><i class="fas fa-tasks mr-2"></i>My tasks
           <span class="home-count" id="home-tasks-count"></span></h3></div>
         <div class="card-body p-0" id="home-tasks-list"></div>
       </div>
@@ -80,5 +80,6 @@
 {% block global_stats_scripts %}
 {{ super() }}
 <script src="{{ static_content_url }}/static/custom/js/home.js?v=15"></script>
-<script src="{{ static_content_url }}/static/custom/js/project-page.js?v=6"></script>
+<script src="{{ static_content_url }}/static/custom/js/utils/status-cells.js?v=1"></script>
+<script src="{{ static_content_url }}/static/custom/js/project-page.js?v=11"></script>
 {% endblock %}

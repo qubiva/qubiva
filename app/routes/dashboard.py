@@ -83,7 +83,7 @@ async def dashboard_api_tokens(
 
 
 @router.get("/dashboard/projects")
-@page("Your Projects", NavGroup.MAIN, "fas fa-project-diagram", keywords=("projects", "my projects", "cloud projects"))
+@page("My Projects", NavGroup.MAIN, "fas fa-project-diagram", keywords=("projects", "my projects", "cloud projects"))
 @permissions([])
 async def dashboard_projects(
     request: Request,

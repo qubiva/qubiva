@@ -1,26 +1,106 @@
-$(document).ready(function() {
-    let cloudAccountsData = {};  // Store fetched cloud accounts data for filtering
-    let currentView = 'grid';  // Default to grid view
-    let itemsPerPage = 6;  // Default items per page
-    let currentPage = 1;  // Current page
-    let currentFilter = ''; // Current filter for platforms
+/* Cloud accounts list: one row per account with its inventory, compliance, alerts and
+ * schedules (the same cells as the project page: utils/status-cells.js), from
+ * GET /api/v1/lists/projects/{p}/cloud_accounts. Search, chips, sorting and paging on the
+ * server (utils/list-page.js). Coverage checks, Edit and Delete show only for users who
+ * may use them; the server checks the same permissions. */
+$(document).ready(function () {
+    var esc = Qubiva.listPage.esc, st = Qubiva.accountStatus;
+    var projectName = Qubiva.url.projectName();
+    var base = '/dashboard/projects/' + encodeURIComponent(projectName);
+    var openRows = {};   // accounts whose coverage checks are open: kept open across reloads
+    var last = null;
     let deleteAccountId = '';
     let deleteAccountName = '';
     let deleteCloudPlatform = '';
 
-    $('#newAccountBtn').on('click', function(e) {
-        e.preventDefault();
-        const projectName = Qubiva.url.projectName();
-        const newAccountUrl = `/dashboard/projects/${encodeURIComponent(projectName)}/cloud_accounts/create`;
-        window.location.href = newAccountUrl;
+    function key(a) { return (a.cloud_platform || '') + '/' + a.account; }
+
+    function row(a) {
+        var can = (last && last.can) || {};
+        var name = '<div class="ql-first"><a href="' + esc(a.url) + '" class="ql-name">' + esc(a.account) + '</a></div>';
+        var cloud = '<span class="ql-muted" data-label="Cloud">' + esc((a.cloud_platform || '').toUpperCase()) + '</span>';
+        var acts = (can.edit ? '<a href="' + esc(a.url) + '/edit" class="ql-act" title="Edit cloud account" aria-label="Edit ' +
+                esc(a.account) + '"><i class="fas fa-pen"></i></a>' : '') +
+            (can.delete ? '<button type="button" class="ql-act danger delete-account" data-account="' + esc(a.account) +
+                '" data-cloud="' + esc(a.cloud_platform) + '" title="Delete cloud account" aria-label="Delete ' + esc(a.account) +
+                '"><i class="fas fa-trash-alt"></i></button>' : '');
+        if (!last || !last.detailed) {
+            return '<div class="ql-row">' + name + cloud + '<span class="ql-acts">' + acts + '</span></div>';
+        }
+        var open = !!openRows[key(a)];
+        var chevron = can.edit ? '<button type="button" class="pp-expand ca-cov" data-key="' + esc(key(a)) + '" aria-expanded="' +
+            open + '" title="Coverage checks for this account" aria-label="Coverage checks for ' + esc(a.account) +
+            '"><i class="fas fa-chevron-right"></i></button>' : '';
+        return '<div class="ql-row">' + name + cloud +
+            '<a href="' + esc(a.url) + '" data-label="Inventory">' + st.inventory(a.inventory) + '</a>' +
+            '<a href="' + esc(a.url) + '" data-label="Compliance">' + st.compliance(a.compliance) + '</a>' +
+            '<a href="' + esc(a.url) + '/alerts" data-label="Alerts">' + st.alerts(a.alerts) + '</a>' +
+            '<a href="' + esc(a.url) + '/scheduled_runs" data-label="Schedules">' + st.schedules(a.schedules) + '</a>' +
+            '<span class="ql-acts">' + chevron + acts + '</span></div>' +
+            '<div class="ca-cov-row" data-key="' + esc(key(a)) + '"' + (open ? '' : ' hidden') + '></div>';
+    }
+
+    function renderCoverage($row, a) {
+        Qubiva.coverage.render($row, {
+            project: projectName, cloud_platform: a.cloud_platform, account: a.account,
+            exclusions: a.exclusions || {}, onChange: function () { list.reload(); }
+        });
+    }
+
+    var list = Qubiva.listPage({
+        root: '#cloud-accounts-list',
+        endpoint: '/api/v1/lists/projects/' + encodeURIComponent(projectName) + '/cloud_accounts',
+        search: '#cloud-account-search-box',
+        layout: function (d) {
+            last = d;
+            return d.detailed
+                ? { cols: 'minmax(0, 1.6fr) 70px repeat(4, minmax(0, 1fr)) 104px',
+                    columns: [{ label: 'Account', sort: 'name' }, { label: 'Cloud', sort: 'cloud' }, { label: 'Inventory' },
+                        { label: 'Compliance' }, { label: 'Alerts' }, { label: 'Schedules' }, { label: '' }] }
+                : { cols: 'minmax(0, 1fr) 100px 70px',
+                    columns: [{ label: 'Account', sort: 'name' }, { label: 'Cloud', sort: 'cloud' }, { label: '' }] };
+        },
+        chips: [{ key: 'all', label: 'All' }, { key: 'attention', label: 'Needs attention' },
+            { key: 'aws', label: 'AWS' }, { key: 'azure', label: 'Azure' }, { key: 'gcp', label: 'GCP' }],
+        defaults: { sort: 'attention', chip: 'all', size: 50 },
+        row: row,
+        rendered: function (d) {
+            $('#ca-add').prop('hidden', !(d.can && d.can.add));
+            (d.items || []).forEach(function (a) {
+                if (openRows[key(a)]) renderCoverage($('.ca-cov-row').filter(function () { return $(this).attr('data-key') === key(a); }), a);
+            });
+        },
+        empty: function (state) {
+            if (state.q) return 'No cloud accounts match “' + esc(state.q) + '”.';
+            if (state.chip === 'attention') return 'Nothing needs attention.';
+            if (state.chip !== 'all') return 'No ' + esc(state.chip.toUpperCase()) + ' accounts.';
+            return 'No cloud accounts yet.';
+        }
+    });
+    $('#ca-add').attr('href', base + '/cloud_accounts/create');
+
+    $(document).on('click', '.ca-cov', function () {
+        var k = $(this).attr('data-key'), $row = $('.ca-cov-row').filter(function () { return $(this).attr('data-key') === k; });
+        var open = $(this).attr('aria-expanded') !== 'true';
+        $(this).attr('aria-expanded', open ? 'true' : 'false');
+        if (open) {
+            openRows[k] = true;
+            var a = (last.items || []).filter(function (x) { return key(x) === k; })[0];
+            if (a) renderCoverage($row, a);
+            $row.prop('hidden', false);
+        } else {
+            delete openRows[k];
+            $row.prop('hidden', true).empty();
+        }
     });
 
-    $('#confirmDeleteBtn').on('click', function() {
+    // ---- delete: the same confirmation and API as before -------------------------------
+
+    $('#confirmDeleteBtn').on('click', function () {
         deleteCloudAccount(deleteAccountId, deleteCloudPlatform);
     });
 
-    // Validate and enable delete button when conditions are met
-    $('#confirmationAccountName, #confirmIrreversibleAction').on('input change', function() {
+    $('#confirmationAccountName, #confirmIrreversibleAction').on('input change', function () {
         const inputName = $('#confirmationAccountName').val();
         const isConfirmed = $('#confirmIrreversibleAction').is(':checked');
 
@@ -29,7 +109,6 @@ $(document).ready(function() {
             $('#confirmationError').addClass('d-none');
         } else {
             $('#confirmDeleteBtn').prop('disabled', true);
-
             if (inputName !== deleteAccountName) {
                 $('#confirmationError').removeClass('d-none').text('Account name does not match.');
             } else if (!isConfirmed) {
@@ -44,7 +123,6 @@ $(document).ready(function() {
         deleteAccountId = accountId;
         deleteAccountName = accountName;
         deleteCloudPlatform = cloudPlatform;
-
         $('#accountNameDisplay').text(accountName);
         $('#confirmationAccountName').val('');
         $('#confirmIrreversibleAction').prop('checked', false);
@@ -59,232 +137,35 @@ $(document).ready(function() {
         $('#messageModal').modal('show');
     }
 
-    // Close button event for message modal
-    $('#messageModal .btn-secondary, #messageModal .close').on('click', function() {
+    $('#messageModal .btn-secondary, #messageModal .close').on('click', function () {
         $('#messageModal').modal('hide');
-    });  
+    });
 
     function deleteCloudAccount(accountId, cloudPlatform) {
-        const projectName = Qubiva.url.projectName();
         const deleteUrl = `/api/v1/projects/${encodeURIComponent(projectName)}/cloud_accounts/${encodeURIComponent(cloudPlatform)}/${encodeURIComponent(accountId)}/delete`;
-
         $.ajax({
             url: deleteUrl,
             type: 'DELETE',
-            success: function() {
+            success: function () {
                 $('#deleteConfirmationModal').modal('hide');
                 showMessageModal("Success", "Cloud account deleted successfully.");
-                fetchCloudAccounts(); // Refresh the data
+                list.reload();
             },
-            error: function(error) {
+            error: function (error) {
                 $('#deleteConfirmationModal').modal('hide');
                 showMessageModal("Error", Qubiva.extractError(error, 'An error occurred while deleting the cloud account. Please try again.'));
             }
         });
     }
 
-    function fetchCloudAccounts() {
-        const projectName = Qubiva.url.projectName();
-        
-        // Show loading indicator
-        $('#cloud-accounts-wrapper').html('<div class="text-center w-100 my-5">Loading...</div>');
-        
-        $.ajax({
-            url: `/api/v1/projects/${encodeURIComponent(projectName)}/cloud_accounts`,
-            type: 'GET',
-            success: function(data) {
-                cloudAccountsData = data.reduce((acc, account) => {
-                    acc[account.account_id] = account;
-                    return acc;
-                }, {});
-                populatePlatformDropdown(data);
-                renderCloudAccounts();
-                renderPagination();
-            },
-            error: function(error) {
-                console.error('Error fetching cloud accounts:', error);
-                $('#cloud-accounts-wrapper').html('<div class="text-center text-muted py-5 w-100"><i class="fas fa-cloud fa-2x mb-3 d-block"></i>No cloud accounts found</div>');
-            }
-        });
-    }
-
-    function populatePlatformDropdown(data) {
-        const platforms = [...new Set(data.map(account => account.cloud_platform))];
-        $('#filterDropdown').empty().append('<option value="all">All Platforms</option>');
-        platforms.forEach(platform => {
-            $('#filterDropdown').append(`<option value="${platform}">${platform}</option>`);
-        });
-    }
-
-    function renderCloudAccounts() {
-        $('#cloud-accounts-wrapper').empty(); // Clear the container first
-    
-        // Filter cloud accounts based on the current filter
-        const filteredAccounts = Object.entries(cloudAccountsData).filter(([accountId, account]) => {
-            const searchTerm = currentFilter.toLowerCase();
-            return account.cloud_platform.toLowerCase().includes(searchTerm) ||
-                   account.account_id.toLowerCase().includes(searchTerm);
-        });
-    
-        // Paginate the filtered results
-        const start = (currentPage - 1) * itemsPerPage;
-        const end = start + itemsPerPage;
-        const paginatedAccounts = filteredAccounts.slice(start, end);
-    
-        // If no accounts match, display a message
-        if (paginatedAccounts.length === 0) {
-            $('#cloud-accounts-wrapper').append('<div class="text-center text-muted py-5 w-100"><i class="fas fa-cloud fa-2x mb-3 d-block"></i>No cloud accounts found</div>');
-            return;
-        }
-    
-        // Render accounts in grid or list view
-        if (currentView === 'grid') {
-            paginatedAccounts.forEach(([accountId, account]) => {
-                $('#cloud-accounts-wrapper').append(`
-                    <div class="col-md-4 mb-3">
-                        <div class="card h-100 d-flex flex-column account-card">
-                            <div class="card-body d-flex flex-column account-card-body">
-                                <div class="card-text">
-                                    <div class="account-title-container">
-                                        <i class="fas fa-cloud account-icon"></i>
-                                        <h5 class="card-title account-title">${account.cloud_platform}</h5>
-                                    </div>
-                                    <div class="account-id-container">
-                                        <i class="fas fa-id-card account-icon"></i>
-                                        <span class="account-id">${account.account_id}</span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="account-footer">
-                                <a data-permission='["project_cloud_account_get"]' href="/dashboard/projects/${Qubiva.url.projectName()}/cloud_accounts/${account.cloud_platform}/${encodeURIComponent(accountId)}" class="btn btn-link text-primary p-0 account-action" title="View Account">
-                                    <i class="fas fa-eye"></i>
-                                </a>
-                                <a data-permission='["project_cloud_account_edit"]' href="/dashboard/projects/${Qubiva.url.projectName()}/cloud_accounts/${account.cloud_platform}/${encodeURIComponent(accountId)}/edit" class="btn btn-link text-primary p-0 account-action" title="Edit Account">
-                                    <i class="fas fa-edit"></i>
-                                </a>
-                                <a data-permission='["project_cloud_account_delete"]' href="#" class="btn btn-link text-danger p-0 delete-account account-action" data-account="${accountId}" title="Delete Account">
-                                    <i class="fas fa-trash-alt"></i>
-                                </a>
-                            </div>
-                        </div>
-                    </div>
-                `);
-            });
-        } else {
-            $('#cloud-accounts-wrapper').append('<div class="col-12"><ul class="list-group"></ul></div>');
-            paginatedAccounts.forEach(([accountId, account]) => {
-                $('.list-group').append(`
-                    <li class="list-group-item d-flex justify-content-between align-items-center account-list-item">
-                        <div>
-                            <div class="account-title-container">
-                                <i class="fas fa-cloud account-icon"></i>
-                                <span class="account-title">${account.cloud_platform}</span>
-                            </div>
-                            <div class="account-id-container">
-                                <i class="fas fa-id-card account-icon"></i>
-                                <span class="account-id">${account.account_id}</span>
-                            </div>
-                        </div>
-                        <div class="account-actions-container">
-                            <a data-permission='["project_cloud_account_get"]' href="/dashboard/projects/${Qubiva.url.projectName()}/cloud_accounts/${account.cloud_platform}/${encodeURIComponent(accountId)}" class="btn btn-link text-primary p-0 account-action" title="View Account">
-                                <i class="fas fa-eye"></i>
-                            </a>
-                            <a data-permission='["project_cloud_account_edit"]' href="/dashboard/projects/${Qubiva.url.projectName()}/cloud_accounts/${account.cloud_platform}/${encodeURIComponent(accountId)}/edit" class="btn btn-link text-primary p-0 account-action" title="Edit Account">
-                                <i class="fas fa-edit"></i>
-                            </a>
-                            <a data-permission='["project_cloud_account_delete"]' href="#" class="btn btn-link text-danger p-0 delete-account account-action" data-account="${accountId}" title="Delete Account">
-                                <i class="fas fa-trash-alt"></i>
-                            </a>
-                        </div>
-                    </li>
-                `);
-            });
-        }
-    
-        // Add hover effects
-        $('.card, .list-group-item').hover(
-            function() { $(this).addClass('hover-effect'); },
-            function() { $(this).removeClass('hover-effect'); }
-        );
-    
-        // Attach event listener to delete buttons
-        $('.delete-account').on('click', function(e) {
-            e.preventDefault();
-            const accountId = $(this).data('account');
-            const accountName = $(this).closest('.account-card, .account-list-item').find('.account-id').text();
-            const cloudPlatform = $(this).closest('.account-card, .account-list-item').find('.account-title').text();
-            showDeleteConfirmationModal(accountId, accountName, cloudPlatform);
-        });
-    }    
-
-    function renderPagination() {
-        $('#pagination').empty();
-        const totalItems = Object.keys(cloudAccountsData).length;
-        const totalPages = Math.ceil(totalItems / itemsPerPage);
-
-        for (let i = 1; i <= totalPages; i++) {
-            $('#pagination').append(`<li class="page-item ${i === currentPage ? 'active' : ''}">
-                <a class="page-link" href="#">${i}</a>
-            </li>`);
-        }
-
-        $('.page-link').on('click', function(e) {
-            e.preventDefault();
-            currentPage = parseInt($(this).text());
-            renderCloudAccounts();
-            renderPagination();
-        });
-    }
-
-    $('#itemsPerPageSelect').on('change', function() {
-        itemsPerPage = parseInt($(this).val());
-        currentPage = 1; // Reset to the first page
-        renderCloudAccounts();
-        renderPagination();
-    });
-
-    $('#cloud-account-search-box').on('keyup input', function() {
-        currentFilter = $(this).val().toLowerCase(); // Update currentFilter with the search term
-        currentPage = 1; // Reset to the first page
-        renderCloudAccounts(); // Re-render the filtered list
-        renderPagination(); // Update pagination
-    });
-
-    $('#cloud-account-search-form').on('submit', function(event) {
-        event.preventDefault();  // Prevent the form from causing a page reload
-        fetchCloudAccounts();  // Fetch cloud accounts without reloading the page
-    });
-
-    $('#listViewBtn, #gridViewBtn').on('click', function() {
-        currentPage = 1; // Reset to first page when switching views
-        currentView = $(this).attr('id') === 'listViewBtn' ? 'list' : 'grid';
-        $(this).addClass('active').siblings().removeClass('active');
-        renderCloudAccounts();
-        renderPagination();
-    });
-
-    // Filter dropdown for platform filtering
-    $('#filterDropdown').on('change', function() {
-        currentFilter = $(this).val() === 'all' ? '' : $(this).val();
-        currentPage = 1; // Reset to first page when filtering
-        renderCloudAccounts();
-        renderPagination();
-    });
-
-    // Ensure modal close functionality works properly for delete modal
-    $('#deleteConfirmationModal .close, #deleteConfirmationModal .btn-secondary').on('click', function() {
+    $('#deleteConfirmationModal .close, #deleteConfirmationModal .btn-secondary').on('click', function () {
         $('#deleteConfirmationModal').modal('hide');
     });
 
-    // Attach event listener to delete buttons
-    $(document).on('click', '.delete-account', function(e) {
+    $(document).on('click', '.delete-account', function (e) {
         e.preventDefault();
-        const accountId = $(this).data('account');
-        const accountName = $(this).closest('.account-card, .account-list-item').find('.account-id').text();
-        const cloudPlatform = $(this).closest('.account-card, .account-list-item').find('.account-title').text();
-
-        showDeleteConfirmationModal(accountId, accountName, cloudPlatform);
+        // attr, not data(): an ID like "123456789012" must stay text to match what is typed
+        var id = $(this).attr('data-account');
+        showDeleteConfirmationModal(id, id, $(this).attr('data-cloud'));
     });
-
-    fetchCloudAccounts();
 });

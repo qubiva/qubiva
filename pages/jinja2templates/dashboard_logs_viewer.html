@@ -79,7 +79,7 @@
     <h3 class="card-title" id="plan-approval-title"><i class="fas fa-lock mr-2 text-warning"></i>Awaiting Plan Approval</h3>
   </div>
   <div class="card-body">
-    <p class="mb-3" id="plan-approval-text">This Terraform plan has completed. Review the plan output and approve or reject before infrastructure changes are applied.</p>
+    <p class="mb-3" id="plan-approval-text">This {{ iac_engine_name() }} plan has completed. Review the plan output and approve or reject before infrastructure changes are applied.</p>
     <div id="plan-output-section" class="mb-3 d-none">
       <h6>Plan Output</h6>
       <pre id="plan-output-text" class="bg-dark text-light p-2 rounded" style="max-height:300px;overflow-y:auto;font-size:12px;white-space:pre-wrap;"></pre>

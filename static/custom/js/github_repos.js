@@ -1,30 +1,71 @@
-$(document).ready(function() {
-    let githubReposData = {};  // Store fetched GitHub repositories data for filtering
-    let currentView = 'grid';  // Default to grid view
-    let itemsPerPage = 6;  // Default items per page
-    let currentPage = 1;  // Current page
-    let currentFilter = ''; // Current filter for branches
+/* Repositories list: one row per repository with its branch and the workspaces that use it,
+ * from GET /api/v1/lists/projects/{p}/git_repos (never the token). Search, chips, sorting
+ * and paging on the server (utils/list-page.js). Edit and Delete show only for users who
+ * may use them; the server checks the same permissions. */
+$(document).ready(function () {
+    var esc = Qubiva.listPage.esc;
+    var projectName = Qubiva.url.projectName();
+    var base = '/dashboard/projects/' + encodeURIComponent(projectName);
+    var last = null;
     let deleteRepoName = '';
-    let branchFilter = '';
 
-    $(document).on('click', '.delete-repo', function(e) {
+    function row(r) {
+        var can = (last && last.can) || {};
+        var name = '<div class="ql-first"><span class="ql-name">' + esc(r.repository) + '</span>' +
+            (r.url ? '<div class="ql-sub" title="' + esc(r.url) + '">' + esc(r.url) + '</div>' : '') + '</div>';
+        // workspaces (all their runs) and schedules of custom queries and benchmarks
+        var bits = [];
+        if (r.used_by) bits.push('<a href="' + esc(r.workspaces_url) + '"><i class="fas fa-cube"></i>' +
+            esc(r.used_by + (r.used_by === 1 ? ' workspace' : ' workspaces')) + '</a>');
+        if (r.schedules) bits.push('<span title="Scheduled custom queries or benchmarks of cloud accounts"><i class="fas fa-clock"></i>' +
+            esc(r.schedules + (r.schedules === 1 ? ' schedule' : ' schedules')) + '</span>');
+        var used = bits.length
+            ? '<span class="ql-cell ok" data-label="Used by">' + bits.join(' \u00b7 ') + '</span>'
+            : '<span class="ql-cell muted" data-label="Used by"><i class="fas fa-minus-circle"></i>not used</span>';
+        var acts = (can.edit ? '<a href="' + base + '/git_repos/' + encodeURIComponent(r.repository) + '/edit" class="ql-act" ' +
+                'title="Edit repository" aria-label="Edit ' + esc(r.repository) + '"><i class="fas fa-pen"></i></a>' : '') +
+            (can.delete ? '<button type="button" class="ql-act danger delete-repo" data-repo="' + esc(r.repository) +
+                '" title="Delete repository" aria-label="Delete ' + esc(r.repository) + '"><i class="fas fa-trash-alt"></i></button>' : '');
+        return '<div class="ql-row">' + name + '<span data-label="Branch">' + esc(r.branch || 'default branch') + '</span>' +
+            used + '<span class="ql-acts">' + acts + '</span></div>';
+    }
+
+    var list = Qubiva.listPage({
+        root: '#repos-list',
+        endpoint: '/api/v1/lists/projects/' + encodeURIComponent(projectName) + '/git_repos',
+        search: '#github-repo-search-box',
+        layout: function (d) {
+            last = d;
+            return { cols: 'minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.2fr) 70px',
+                     columns: [{ label: 'Repository', sort: 'name' }, { label: 'Branch' }, { label: 'Used by', sort: 'used' }, { label: '' }] };
+        },
+        chips: [{ key: 'all', label: 'All' }, { key: 'unused', label: 'Not used' }],
+        defaults: { sort: 'used', chip: 'all', size: 50 },
+        row: row,
+        rendered: function (d) { $('#repo-add').prop('hidden', !(d.can && d.can.add)); },
+        empty: function (state) {
+            if (state.q) return 'No repositories match “' + esc(state.q) + '”.';
+            if (state.chip === 'unused') return 'Every repository is used by a workspace or a schedule.';
+            return 'No repositories linked yet.';
+        }
+    });
+    $('#repo-add').attr('href', base + '/git_repos/add');
+
+    // ---- delete: the same confirmation and API as before -------------------------------
+
+    $(document).on('click', '.delete-repo', function (e) {
         e.preventDefault();
-        const repoName = $(this).data('repo');
-        console.log(`Clicked delete for repository: ${repoName}`);
-        showDeleteRepoConfirmationModal(repoName);
+        // attr, not data(): a name like "123" must stay text to match what is typed
+        showDeleteRepoConfirmationModal($(this).attr('data-repo'));
     });
 
     function showDeleteRepoConfirmationModal(repoName) {
-        console.log(`Showing confirmation modal for: ${repoName}`);
         deleteRepoName = repoName;
-
         $('#repoNameDisplay').text(repoName);
         $('#confirmationRepoName').val('');
         $('#confirmRepoIrreversibleAction').prop('checked', false);
         $('#confirmationRepoError').addClass('d-none');
         $('#confirmRepoDeleteBtn').prop('disabled', true);
-        
-        console.log("Attempting to show modal...");
         $('#deleteRepoConfirmationModal').modal('show');
     }
 
@@ -34,224 +75,28 @@ $(document).ready(function() {
         $('#messageModal').modal('show');
     }
 
-    // Close button event for message modal
-    $('#messageModal .close, #messageModal .btn-secondary').on('click', function() {
+    $('#messageModal .close, #messageModal .btn-secondary').on('click', function () {
         $('#messageModal').modal('hide');
     });
 
-    function fetchGitHubRepos() {
-        // Show loading indicator
-        $('#github-repos-wrapper').html('<div class="text-center w-100 my-5">Loading...</div>');
-     
-        const projectName = Qubiva.url.projectName();
-        $.ajax({
-            url: `/api/v1/projects/${encodeURIComponent(projectName)}/git_repos`,
-            type: 'GET',
-            success: function(data) {
-                githubReposData = data.reduce((acc, repo) => {
-                    acc[repo.repo_name] = repo;
-                    return acc;
-                }, {});
-                populateBranchDropdown(data);
-                renderRepos();
-                renderPagination();
-            },
-            error: function(error) {
-                console.error('Error fetching GitHub repositories:', error);
-                $('#github-repos-wrapper').html('<div class="text-center text-muted py-5 w-100"><i class="fas fa-code-branch fa-2x mb-3 d-block"></i>No repositories found</div>');
-            }
-        });
-     }
-
-    function populateBranchDropdown(data) {
-        // Get unique branches, filter out null values, and sort
-        const branches = [...new Set(data.map(repo => repo.branch))]
-            .filter(branch => branch != null)
-            .sort();
-        
-        $('#filterDropdown').empty().append('<option value="all">All Branches</option>');
-        branches.forEach(branch => {
-            $('#filterDropdown').append(`<option value="${branch}">${branch}</option>`);
-        });
-    }
-
     function deleteGitHubRepository(repoName) {
-        const projectName = Qubiva.url.projectName();
         const deleteUrl = `/api/v1/projects/${encodeURIComponent(projectName)}/git_repos/${encodeURIComponent(repoName)}/delete`;
-
         $.ajax({
             url: deleteUrl,
             type: 'DELETE',
-            success: function() {
+            success: function () {
                 $('#deleteRepoConfirmationModal').modal('hide');
                 showMessageModal("Success", "GitHub repository deleted successfully.");
-                fetchGitHubRepos(); // Refresh the list of repositories
+                list.reload();
             },
-            error: function(error) {
+            error: function (error) {
                 $('#deleteRepoConfirmationModal').modal('hide');
                 showMessageModal("Error", Qubiva.extractError(error, 'An error occurred while deleting the repository. Please try again.'));
             }
         });
     }
 
-    function renderRepos() {
-        $('#github-repos-wrapper').empty(); // Clear the container first
-        
-        const filteredRepos = Object.entries(githubReposData).filter(([repoName, repo]) => {
-            // For search text - match anywhere in the name
-            const matchesSearch = repoName.toLowerCase().includes(currentFilter.toLowerCase());
-            
-            // For branch filter
-            const matchesBranch = branchFilter === '' || repo.branch === branchFilter;
-            
-            return matchesSearch && matchesBranch;
-        });
-        
-        const start = (currentPage - 1) * itemsPerPage;
-        const end = start + itemsPerPage;
-        const paginatedRepos = filteredRepos.slice(start, end);
-
-        if (paginatedRepos.length === 0) {
-            $('#github-repos-wrapper').append('<div class="text-center text-muted py-5 w-100"><i class="fas fa-code-branch fa-2x mb-3 d-block"></i>No repositories found</div>');
-            return;
-        }
-
-        if (currentView === 'grid') {
-            paginatedRepos.forEach(([repoName, repo]) => {
-                $('#github-repos-wrapper').append(`
-                    <div class="col-md-4 mb-3">
-                        <div class="card h-100 d-flex flex-column repo-card">
-                            <div class="card-body d-flex flex-column repo-card-body">
-                                <div class="card-text">
-                                    <div class="repo-title-container">
-                                        <i class="fab fa-github repo-icon"></i>
-                                        <h5 class="card-title repo-title">${repo.repo_name}</h5>
-                                    </div>
-                                    <div class="repo-branch-container">
-                                        <i class="fas fa-code-branch repo-icon"></i>
-                                        <span class="repo-branch">${repo.branch || 'default'}</span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="repo-footer">
-                                <a data-permission='["project_git_repo_edit"]' href="/dashboard/projects/${encodeURIComponent(Qubiva.url.projectName())}/git_repos/${encodeURIComponent(repoName)}/edit" class="btn btn-link text-primary p-0 repo-action">
-                                    <i class="fas fa-edit"></i>
-                                </a>
-                                <a data-permission='["project_git_repo_delete"]' href="#" class="btn btn-link text-danger p-0 delete-repo repo-action" data-repo="${repoName}">
-                                    <i class="fas fa-trash-alt"></i>
-                                </a>
-                            </div>
-                        </div>
-                    </div>
-                `);
-            });
-        } else {
-            $('#github-repos-wrapper').append('<div class="col-12"><ul class="list-group"></ul></div>');
-            paginatedRepos.forEach(([repoName, repo]) => {
-                $('.list-group').append(`
-                    <li class="list-group-item d-flex justify-content-between align-items-center repo-list-item">
-                        <div>
-                            <div class="repo-title-container">
-                                <i class="fab fa-github repo-icon"></i>
-                                <span class="repo-title">${repo.repo_name}</span>
-                            </div>
-                            <div class="repo-branch-container">
-                                <i class="fas fa-code-branch repo-icon"></i>
-                                <span class="repo-branch">${repo.branch || 'default'}</span>
-                            </div>
-                        </div>
-                        <div class="repo-actions-container">
-                            <a data-permission='["project_git_repo_edit"]' href="/dashboard/projects/${encodeURIComponent(Qubiva.url.projectName())}/git_repos/${encodeURIComponent(repoName)}/edit" class="btn btn-link text-primary p-0 repo-action">
-                                <i class="fas fa-edit"></i>
-                            </a>
-                            <a data-permission='["project_git_repo_delete"]' href="#" class="btn btn-link text-danger p-0 delete-repo repo-action" data-repo="${repoName}">
-                                <i class="fas fa-trash-alt"></i>
-                            </a>
-                        </div>
-                    </li>
-                `);
-            });
-        }
-
-        $('.card, .list-group-item').hover(
-            function() { $(this).addClass('hover-effect'); },
-            function() { $(this).removeClass('hover-effect'); }
-        );
-
-        // Attach delete button click event
-        $('.delete-repo').on('click', function(e) {
-            e.preventDefault();
-            const repoName = $(this).data('repo');
-            console.log(`Clicked delete for repository: ${repoName}`);
-            showDeleteRepoConfirmationModal(repoName);
-        });
-    }
-
-    function renderPagination() {
-        $('#pagination').empty();
-        const totalItems = Object.keys(githubReposData).length;
-        const totalPages = Math.ceil(totalItems / itemsPerPage);
-
-        for (let i = 1; i <= totalPages; i++) {
-            $('#pagination').append(`<li class="page-item ${i === currentPage ? 'active' : ''}">
-                <a class="page-link" href="#">${i}</a>
-            </li>`);
-        }
-
-        $('.page-link').on('click', function(e) {
-            e.preventDefault();
-            currentPage = parseInt($(this).text());
-            renderRepos();
-            renderPagination();
-        });
-    }
-
-    $('#itemsPerPageSelect').on('change', function() {
-        itemsPerPage = parseInt($(this).val());
-        currentPage = 1;
-        renderRepos();
-        renderPagination();
-    });
-
-    $('#github-repo-search-box').on('keyup input', function() {
-        currentPage = 1;
-        currentFilter = $(this).val().toLowerCase();  // This updates search filter
-        renderRepos();
-        renderPagination();
-    });
-
-    $('#github-repo-search-form').on('submit', function(event) {
-        event.preventDefault();
-        fetchGitHubRepos();
-    });
-
-    $('#listViewBtn, #gridViewBtn').on('click', function() {
-        currentPage = 1;
-        currentView = $(this).attr('id') === 'listViewBtn' ? 'list' : 'grid';
-        $(this).addClass('active').siblings().removeClass('active');
-        renderRepos();
-        renderPagination();
-    });
-
-    $('#filterDropdown').on('change', function() {
-        branchFilter = $(this).val() === 'all' ? '' : $(this).val();  // This updates branch filter
-        currentPage = 1;
-        renderRepos();
-        renderPagination();
-    });
-
-    fetchGitHubRepos();
-
-    $('#newRepoBtn').on('click', function() {
-        const projectName = Qubiva.url.projectName();
-        if (!projectName) {
-            console.error('Unable to determine project name from URL');
-            return;
-        }
-        window.location.href = `/dashboard/projects/${encodeURIComponent(projectName)}/git_repos/add`;
-    });
-
-    $('#confirmationRepoName, #confirmRepoIrreversibleAction').on('input change', function() {
+    $('#confirmationRepoName, #confirmRepoIrreversibleAction').on('input change', function () {
         const inputName = $('#confirmationRepoName').val();
         const isConfirmed = $('#confirmRepoIrreversibleAction').is(':checked');
 
@@ -260,7 +105,6 @@ $(document).ready(function() {
             $('#confirmationRepoError').addClass('d-none');
         } else {
             $('#confirmRepoDeleteBtn').prop('disabled', true);
-
             if (inputName !== deleteRepoName) {
                 $('#confirmationRepoError').removeClass('d-none').text('Repository name does not match.');
             } else if (!isConfirmed) {
@@ -271,12 +115,11 @@ $(document).ready(function() {
         }
     });
 
-    $('#confirmRepoDeleteBtn').on('click', function() {
+    $('#confirmRepoDeleteBtn').on('click', function () {
         deleteGitHubRepository(deleteRepoName);
     });
 
-    // Close modal events
-    $('#deleteRepoConfirmationModal .close, #deleteRepoConfirmationModal .btn-secondary').on('click', function() {
+    $('#deleteRepoConfirmationModal .close, #deleteRepoConfirmationModal .btn-secondary').on('click', function () {
         $('#deleteRepoConfirmationModal').modal('hide');
     });
 });

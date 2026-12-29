@@ -171,6 +171,16 @@ def app_banner() -> str:
 
 templates.env.globals["app_banner"] = app_banner
 
+
+def iac_engine_name() -> str:
+    """OpenTofu or Terraform: the IaC engine this installation runs (App Settings, else Helm
+    iacEngine), for every page's labels and messages."""
+    from app.search import engine_label
+    return engine_label()
+
+
+templates.env.globals["iac_engine_name"] = iac_engine_name
+
 from app.pages import NavGroup  # noqa: E402
 templates.env.globals["nav_groups"] = {g.key: g.label for g in NavGroup}  # sidebar section headers
 
@@ -207,18 +217,23 @@ def get_llm_api_key() -> str:
     return api_key
 
 
-def is_analyst_ready() -> bool:
-    """Check if Cloud Analyst is fully configured and ready to use.
+def analyst_missing() -> list:
+    """What the Cloud Analyst lacks to be set up: a provider, a model, an API key (any of
+    them from Helm or App Settings). Empty when set up."""
+    llm_config = (ConfigManager.get_config("cloud_analyst") or {}).get("llm", {}) or {}
+    return [name for name, ok in (("a model provider", llm_config.get("provider")), ("a model", llm_config.get("model")),
+                                  ("an API key", get_llm_api_key())) if not ok]
 
-    Requires: LLM provider + model + API key (from config or env var).
-    """
-    analyst_config = ConfigManager.get_config("cloud_analyst") or {}
-    llm_config = analyst_config.get("llm", {})
-    return bool(
-        llm_config.get("provider")
-        and llm_config.get("model")
-        and get_llm_api_key()
-    )
+
+def analyst_enabled() -> bool:
+    """Switched on by hand (Helm cloudAnalyst.enabled or App Settings). A model alone is not enough."""
+    return (ConfigManager.get_config("cloud_analyst") or {}).get("enabled") is True
+
+
+def is_analyst_ready() -> bool:
+    """The Cloud Analyst may be used: switched on, and a model provider, model and API key
+    are set. Otherwise nobody sees it."""
+    return analyst_enabled() and not analyst_missing()
 
 
 def mcp_deployment_enabled() -> bool:

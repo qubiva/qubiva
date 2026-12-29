@@ -117,7 +117,10 @@ inventory:
 settings:
   locked: []
 
+# -- Cloud Analyst: off until switched on here or in Settings > App Settings. A model and
+# API key alone don't turn it on.
 cloudAnalyst:
+  enabled: false
   llm:
     provider: ""
     model: ""

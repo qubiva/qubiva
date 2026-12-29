@@ -39,7 +39,8 @@ def _setting(key: str) -> app_settings.Setting:
 
 @router.get("/dashboard/app-settings")
 @page("App Settings", NavGroup.ADMINISTRATION, "fas fa-sliders-h",
-      keywords=("settings", "config", "configuration", "warm", "runners", "pool", "banner", "retention", "timeout"))
+      keywords=("settings", "config", "configuration", "warm", "runners", "pool", "banner", "retention", "timeout",
+                "cloud analyst", "llm", "model", "api key", "ai"))
 @permissions(["org_admin"])
 async def dashboard_app_settings(request: Request, user: dict = Depends(authenticate_http_user),
                                  user_permissions: List[str] = Depends(lambda: [])):
@@ -70,10 +71,15 @@ async def change_setting(key: str, body: SettingValue, user: dict = Depends(auth
         value = app_settings.clean(setting, body.value)
     except app_settings.InvalidValue as e:
         raise HTTPException(status_code=400, detail=str(e))
+    if setting.kind == "secret" and app_settings.env_wins(setting, ConfigManager._config):
+        raise HTTPException(status_code=409, detail="Helm sets this key (an environment variable), and that one is used")
     before = app_settings.get_path(ConfigManager._config, key, setting.default)
     await app_settings.save(db_manager.db, key, value, user.get("username", ""))
     await ConfigManager().sync_config()  # this replica at once; the others within a minute
-    audit.note(setting=setting.label, changes=[f"{before!r} → {value!r}"])
+    if setting.kind == "secret":
+        audit.note(setting=setting.label, changes=["set (value not recorded)"])
+    else:
+        audit.note(setting=setting.label, changes=[f"{before!r} → {value!r}"])
     return {"setting": next(s for s in _settings() if s["key"] == key)}
 
 
@@ -89,5 +95,8 @@ async def reset_setting(key: str, user: dict = Depends(authenticate_http_user),
     await app_settings.reset(db_manager.db, key)
     await ConfigManager().sync_config()
     after = app_settings.get_path(ConfigManager._config, key, setting.default)
-    audit.note(setting=setting.label, changes=[f"{before!r} → {after!r} (reset)"])
+    if setting.kind == "secret":
+        audit.note(setting=setting.label, changes=["removed (value not recorded)"])
+    else:
+        audit.note(setting=setting.label, changes=[f"{before!r} → {after!r} (reset)"])
     return {"setting": next(s for s in _settings() if s["key"] == key)}

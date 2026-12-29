@@ -74,7 +74,7 @@
         container.innerHTML = `
             ${setting.enabled ? '' : '<div class="alert alert-warning"><i class="fas fa-ban mr-1"></i>MCP is turned off for your organisation. An org admin can turn it on in Settings → MCP Server.</div>'}
             <p class="mb-2">Ask your AI assistant about your cloud — inventory, costs, compliance results, alerts and
-            Terraform/OpenTofu runs — using <strong>your</strong> Qubiva permissions. Nothing is ever applied or destroyed
+            ${window.QubivaEngine || 'OpenTofu'} runs — using <strong>your</strong> Qubiva permissions. Nothing is ever applied or destroyed
             through MCP; plans are approved by a person in Qubiva.</p>
             <p class="small mb-3">${token
                 ? '<i class="fas fa-check-circle text-success mr-1"></i>Filled in with the token you just created (it is not stored on this page).'

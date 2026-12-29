@@ -21,6 +21,8 @@
   .as-control .unit { color: #6e7781; }
   .as-control .acts { display: flex; gap: 6px; }
   .as-control button.home-action { cursor: pointer; }
+  .as-secret-state { color: #57606a; }
+  .as-control input[type=password] { max-width: 320px; }
   .as-msg { font-size: 12px; }
   .as-msg.ok { color: #2f855a; } .as-msg.bad { color: #c53030; }
   @media (max-width: 767.98px) { .as-row { grid-template-columns: 1fr; } }
@@ -47,5 +49,5 @@
 {% endblock %}
 {% block global_stats_scripts %}
 {{ super() }}
-<script src="{{ static_content_url }}/static/custom/js/app-settings.js?v=1"></script>
+<script src="{{ static_content_url }}/static/custom/js/app-settings.js?v=2"></script>
 {% endblock %}

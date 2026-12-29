@@ -15,6 +15,7 @@ Declare a setting here (and nowhere else): the page and the API are built from t
 """
 
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -29,7 +30,7 @@ class Setting:
     key: str             # dotted path in the app config, e.g. "runner_pools.iac.pool_size"
     label: str
     group: str
-    kind: str            # "int" | "bool" | "text"
+    kind: str            # "int" | "bool" | "text" | "secret" (stored encrypted, never shown or logged)
     default: Any         # when neither the built-in config nor Helm sets it
     help: str
     min: Optional[int] = None
@@ -38,6 +39,7 @@ class Setting:
     helm: str = ""       # the Helm value that sets it, if any
     max_length: int = 200
     keywords: Tuple[str, ...] = field(default=())
+    env_from: str = ""   # secret: config path naming an environment variable that, when set, wins (Helm's secret)
 
 
 SETTINGS: Tuple[Setting, ...] = (
@@ -71,6 +73,30 @@ SETTINGS: Tuple[Setting, ...] = (
     Setting("system.banner_message", "Banner message", "Appearance", "text", "",
             "Shown across the top of every page, for example a maintenance notice. Leave empty for none.",
             max_length=200),
+    Setting("runs.finished_job_cleanup_minutes", "Finished runner jobs removed after", "Runs", "int", 60,
+            "How long a finished run's Kubernetes job and pod are kept before Kubernetes removes them. The run, "
+            "its log and its results stay in Qubiva either way.", min=1, max=10080, unit="minutes",
+            helm="env.JOB_TTL_SECONDS_AFTER_FINISHED (seconds)"),
+    Setting("cloud_analyst.enabled", "Cloud Analyst", "Cloud Analyst", "bool", False,
+            "Lets people ask questions about their cloud in plain language. It only works once a model and an API "
+            "key are set below (or in Helm); until then nobody sees it.", helm="cloudAnalyst.enabled"),
+    Setting("cloud_analyst.llm.provider", "Model provider", "Cloud Analyst", "text", "",
+            "For example openai, azure or groq: any OpenAI-compatible API.", max_length=60, helm="cloudAnalyst.llm.provider"),
+    Setting("cloud_analyst.llm.model", "Model", "Cloud Analyst", "text", "",
+            "The model's name at that provider.", max_length=120, helm="cloudAnalyst.llm.model"),
+    Setting("cloud_analyst.llm.base_url", "API address", "Cloud Analyst", "text", "",
+            "Only for providers other than OpenAI, or a gateway. Leave empty for the provider's own address.",
+            max_length=300, helm="cloudAnalyst.llm.baseUrl"),
+    Setting("cloud_analyst.llm.api_key", "API key", "Cloud Analyst", "secret", "",
+            "Stored encrypted; it is never shown again or written to the audit log.", max_length=500,
+            helm="secrets.llmApiKey", env_from="cloud_analyst.llm.api_key_env"),
+    Setting("cloud_analyst.conversation_retention.max_age_days", "Conversations kept for", "Cloud Analyst", "int", 30,
+            "Cloud Analyst conversations older than this are deleted.", min=1, max=3650, unit="days"),
+    Setting("cloud_analyst.conversation_retention.max_per_user", "Conversations kept per person", "Cloud Analyst", "int",
+            50, "Beyond this, a person's oldest conversations are deleted.", min=1, max=1000, unit="conversations"),
+    Setting("ai_governance.spend_logs_retention_days", "AI spend records kept for", "History", "int", 90,
+            "AI gateway usage and spend records older than this are deleted, once a day. Only used when AI "
+            "governance is on.", min=7, max=3650, unit="days"),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 
@@ -104,6 +130,13 @@ class InvalidValue(ValueError):
 
 def clean(setting: Setting, value: Any) -> Any:
     """The value as the setting stores it, or InvalidValue saying why not."""
+    if setting.kind == "secret":
+        text = str(value or "").strip()
+        if not text:
+            raise InvalidValue(f"Enter the {setting.label.lower()}, or use Remove")
+        if len(text) > setting.max_length or any(not c.isprintable() or c.isspace() for c in text):
+            raise InvalidValue(f"{setting.label} looks wrong: no spaces, at most {setting.max_length} characters")
+        return text
     if setting.kind == "bool":
         if isinstance(value, bool):
             return value
@@ -138,10 +171,47 @@ def apply(config: dict, saved: Dict[str, dict]) -> dict:
         if not setting or key in locked:
             continue
         try:
-            set_path(config, key, clean(setting, (entry or {}).get("value")))
+            value = (entry or {}).get("value")
+            if setting.kind == "secret":
+                value = _decrypt(value)
+            set_path(config, key, clean(setting, value))
         except InvalidValue as e:
             logger.warning("Ignoring saved setting %s: %s", key, e)
+        except Exception as e:
+            logger.warning("Could not use saved setting %s: %s", key, type(e).__name__)
     return config
+
+
+def _encrypt(text: str) -> str:
+    from app.deps import project_manager
+    return project_manager.encrypt_data(text)
+
+
+def _decrypt(stored: str) -> str:
+    from app.deps import project_manager
+    value = project_manager.decrypt_data(stored)
+    if not value or value == "DECRYPTION_FAILED":
+        raise InvalidValue("could not be decrypted")
+    return value
+
+
+def env_wins(setting: Setting, config: dict) -> str:
+    """For a secret: the environment variable (Helm's secret) that is set and used instead, else ""."""
+    name = get_path(config, setting.env_from, "") if setting.env_from else ""
+    return name if isinstance(name, str) and name and os.environ.get(name) else ""
+
+
+def finished_job_ttl_seconds(fallback: int) -> int:
+    """How long Kubernetes keeps a finished runner job: App Settings, else Helm's
+    JOB_TTL_SECONDS_AFTER_FINISHED (the executors' fallback). Read for each job."""
+    try:
+        from app.app_config_manager import ConfigManager
+        minutes = ConfigManager.get_config("runs", "finished_job_cleanup_minutes")
+        if isinstance(minutes, int) and not isinstance(minutes, bool) and minutes > 0:
+            return minutes * 60
+    except Exception:
+        pass
+    return fallback
 
 
 async def load_saved(db) -> Dict[str, dict]:
@@ -150,6 +220,8 @@ async def load_saved(db) -> Dict[str, dict]:
 
 
 async def save(db, key: str, value: Any, username: str) -> None:
+    if BY_KEY.get(key) and BY_KEY[key].kind == "secret":
+        value = _encrypt(value)   # never stored in the clear
     entry = {"value": value, "by": username, "at": datetime.now(timezone.utc).isoformat()}
     await db["org_settings"].update_one({"setting_type": SETTING_TYPE}, {"$set": {f"values.{_field(key)}": entry}},
                                         upsert=True)
@@ -190,8 +262,25 @@ def describe(defaults: dict, helm: dict, effective: dict, saved: Dict[str, dict]
         if base is _MISSING:
             base = get_path(defaults, s.key, missing=s.default)
         value = get_path(effective, s.key, missing=s.default)
+        extra = {}
+        if s.kind == "secret":
+            # never the value: only whether one is set, and whether Helm's secret is used instead
+            env = env_wins(s, effective)
+            extra = {"is_set": bool(value) or bool(env), "env": env}
+            value = base = None
+            if env:
+                source = "env"
+        if s.key == "runs.finished_job_cleanup_minutes" and source == "default":
+            # Helm sets it in seconds, as an environment variable
+            try:
+                value = base = max(1, int(os.environ.get("JOB_TTL_SECONDS_AFTER_FINISHED", "3600")) // 60)
+                if "JOB_TTL_SECONDS_AFTER_FINISHED" in os.environ:
+                    source = "helm"
+            except ValueError:
+                pass
         out.append({"key": s.key, "label": s.label, "group": s.group, "kind": s.kind, "help": s.help,
                     "min": s.min, "max": s.max, "unit": s.unit, "max_length": s.max_length, "helm": s.helm,
+                    **extra,
                     "value": value, "without_override": base, "source": source,
                     "by": (entry or {}).get("by") if source == "qubiva" else None,
                     "at": (entry or {}).get("at") if source == "qubiva" else None})
