@@ -44,7 +44,8 @@ function fetchGithubRepoDetails(projectName, repoName) {
             $('#discovery-queries-path').val(data.discovery_queries_path || ''); // Populate discovery_queries_path
             $('#custom-benchmark-path').val(data.custom_benchmark_path || '');
             $('#policy-governance-path').val(data.policy_governance_path || ''); // ADD THIS LINE
-            $('#repo-token').val(data.token);
+            $('#repo-token').val('');
+            if (data.token_set) Qubiva.savedSecrets.mark(['token']);
 
             // Auto-expand source paths card if any paths are configured
             if (data.terraform_config_path || data.discovery_queries_path || data.custom_benchmark_path || data.policy_governance_path) {

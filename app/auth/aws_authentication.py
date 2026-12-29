@@ -95,7 +95,6 @@ class AwsAuthentication:
         secret_key = self.auth_details.get('secret_access_key', '')
 
         logger.debug(f"ACCESS_KEY_ID: {access_key[:10]}..." if access_key else "ACCESS_KEY_ID: EMPTY")
-        logger.debug(f"SECRET_ACCESS_KEY: {secret_key[:10]}..." if secret_key else "SECRET_ACCESS_KEY: EMPTY")
 
         self._credentials = {
             "accessKeyId": access_key,
@@ -104,7 +103,6 @@ class AwsAuthentication:
         self._credentials_expiry = (datetime.datetime.now(datetime.timezone.utc) +
                                     datetime.timedelta(days=365))
         logger.info("Successfully obtained credentials with secret key")
-        logger.debug(f"FINAL CREDENTIALS: accessKeyId={self._credentials['accessKeyId'][:10]}..., secretAccessKey={self._credentials['secretAccessKey'][:10]}...")
 
     async def _create_signed_request(self):
         logger.info("Creating signed request")

@@ -256,8 +256,7 @@ function populateForm(data) {
             }
         }
 
-        console.log('Auth type set to:', authType); // Debug line
-        console.log('Secret type value:', $('#secret-type').val()); // Debug line
+        Qubiva.savedSecrets.mark(data.auth_secrets_set);
     } else {
         // Fallback: no auth method configured
         $('#provide-credentials').prop('checked', true);
