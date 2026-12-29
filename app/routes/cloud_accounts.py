@@ -203,11 +203,11 @@ async def get_cloud_accounts(
     return cloud_accounts
 
 
-# ---- Not needed for this account (Home coverage) ----
+# ---- Coverage checks: exclude an account from a Dashboard check ----
 
 class CoverageExclusion(BaseModel):
     area: str = Field(..., description="inventory (discovery), compliance (benchmarks) or alerts")
-    excluded: bool = Field(..., description="true: not needed for this account; false: include it again")
+    excluded: bool = Field(..., description="true: exclude the account from this check; false: include it again")
 
 
 @router.put("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/coverage")

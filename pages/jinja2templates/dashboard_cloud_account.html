@@ -2,7 +2,8 @@
 {% block title %}Cloud Query - Qubiva Dashboard{% endblock %}
 {% block cloud_query_styles %}
 {{ super() }}
-<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/cloud_query.css">
+<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/home.css?v=17">
+<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/cloud_query.css?v=4">
 <link rel="stylesheet" href="{{ static_content_url }}/static/plugins/select2/css/select2.min.css">
 <link rel="stylesheet" href="{{ static_content_url }}/static/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css">
 <!-- Toastr -->
@@ -88,7 +89,7 @@
       <div class="detail-line">
           <i class="fas fa-clipboard-check"></i>
           <div class="detail-content">
-              <div class="detail-label">What this account needs</div>
+              <div class="detail-label">Coverage checks</div>
               <div class="detail-value" id="account-coverage"><span class="text-muted">Loading...</span></div>
           </div>
       </div>
@@ -164,209 +165,112 @@
     </div>
 
     <!-- No Data State -->
-    <div id="dashboard-no-data" style="display: none; text-align: center; padding: 40px;">
-      <i class="fas fa-info-circle fa-3x text-muted mb-3"></i>
-      <h5>No Discovery Data Yet</h5>
-      <p class="text-muted">Run a discovery to see your cloud resources and costs.</p>
-      <button type="button" class="btn btn-primary mt-2" data-permission='["project_cloud_account_query_run"]' onclick="$('html, body').animate({scrollTop: $('#cloud-query-form').offset().top - 100}, 500);">
-        <i class="fas fa-play"></i> Run Discovery
+    <div id="dashboard-no-data" class="disc-empty" style="display: none;">
+      <div><i class="fas fa-search"></i>No discovery has run for this account yet.</div>
+      <button type="button" class="home-action mt-2" data-permission='["project_cloud_account_query_run"]' onclick="$('html, body').animate({scrollTop: $('#cloud-query-form').offset().top - 100}, 500);">
+        <i class="fas fa-play"></i> Run a discovery
       </button>
     </div>
 
     <!-- Dashboard Content -->
     <div id="dashboard-content" style="display: none;">
-      
-      <!-- Summary Info Boxes -->
+
+      <!-- Summary: neutral tiles, as on the Dashboard; only problems are coloured -->
+      <div class="home-tiles" data-count="4">
+        <div class="home-tile">
+          <div class="tile-head"><i class="fas fa-cubes"></i>Resources</div>
+          <div class="tile-main" id="summary-resources">-</div>
+          <span class="tile-line" id="summary-resources-line"></span>
+        </div>
+        <div class="home-tile disc-cost">
+          <div class="tile-head"><i class="fas fa-receipt"></i>Cost this month</div>
+          <div class="tile-main" id="summary-cost">-</div>
+          <span class="tile-line muted" id="summary-cost-line"></span>
+        </div>
+        <div class="home-tile">
+          <div class="tile-head"><i class="fas fa-tags"></i>Tagged</div>
+          <div class="tile-main" id="summary-tagging">-</div>
+          <span class="tile-line muted">resources with at least one tag</span>
+        </div>
+        <div class="home-tile">
+          <div class="tile-head"><i class="fas fa-clock"></i>Last discovery</div>
+          <div class="tile-main" id="summary-date">-</div>
+          <span class="tile-line muted" id="summary-date-line"></span>
+        </div>
+      </div>
+
+      <!-- Findings worth a look; the card is hidden when there are none -->
+      <div class="card home-card" id="disc-notices" hidden>
+        <div class="card-header"><h3 class="card-title"><i class="fas fa-flag mr-1"></i>Needs attention</h3></div>
+        <div id="disc-notices-body"></div>
+      </div>
+
+      <!-- one row: with the cost cards hidden, the other two sit side by side -->
       <div class="row">
-        <div class="col-lg-3 col-6">
-          <div class="small-box bg-info">
-            <div class="inner">
-              <h3 id="summary-resources">0</h3>
-              <p>Total Resources</p>
-            </div>
-            <div class="icon">
-              <i class="fas fa-cubes"></i>
-            </div>
-          </div>
-        </div>
-        
-        <div class="col-lg-3 col-6">
-          <div class="small-box bg-success">
-            <div class="inner">
-              <h3>$<span id="summary-cost">0</span></h3>
-              <p>Total Cost (MTD) <i id="summary-cost-note" class="fas fa-info-circle" style="display: none;" title=""></i></p>
-            </div>
-            <div class="icon">
-              <i class="fas fa-dollar-sign"></i>
-            </div>
-          </div>
-        </div>
-        
-        <div class="col-lg-3 col-6">
-          <div class="small-box bg-warning">
-            <div class="inner">
-              <h3 id="summary-tagging">0%</h3>
-              <p>Tagging Compliance</p>
-            </div>
-            <div class="icon">
-              <i class="fas fa-tags"></i>
-            </div>
-          </div>
-        </div>
-        
-        <div class="col-lg-3 col-6">
-          <div class="small-box bg-secondary">
-            <div class="inner">
-              <h3 id="summary-date">-</h3>
-              <p>Last Discovery</p>
-            </div>
-            <div class="icon">
-              <i class="fas fa-clock"></i>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Resource types that could not be scanned -->
-      <div class="row" id="skipped-section" style="display: none;">
-        <div class="col-12">
-          <div class="card card-outline card-warning collapsed-card">
-            <div class="card-header">
-              <h3 class="card-title">
-                <i class="fas fa-exclamation-triangle text-warning"></i>
-                <span id="skipped-title"></span>
-              </h3>
-              <div class="card-tools">
-                <button type="button" class="btn btn-tool" data-card-widget="collapse"><i class="fas fa-plus"></i></button>
-              </div>
-            </div>
-            <div class="card-body p-0">
-              <p class="text-muted px-3 pt-3 mb-2">
-                These resource types were skipped, so the resource counts above don't include them.
-                Other resource types were scanned normally. Missing permissions are the most common cause.
-              </p>
-              <table class="table table-sm table-striped mb-0">
-                <thead><tr><th>Resource type</th><th>Reason</th><th>Details</th></tr></thead>
-                <tbody id="skipped-table-body"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Discovery Insights Panel -->
-      <div class="row" id="insights-section" style="display: none;">
-        <div class="col-12">
-          <h5 class="mb-3"><i class="fas fa-lightbulb"></i> Discovery Insights & Recommendations</h5>
-          <div id="insights-content"></div>
-        </div>
-      </div>
-
-      <!-- Charts Row 1 -->
-      <div class="row">
-        <div class="col-md-6">
-          <div class="card">
-            <div class="card-header">
-              <h3 class="card-title">Cost by Service</h3>
-            </div>
+        <div class="col-md-6 disc-cost">
+          <div class="card home-card">
+            <div class="card-header"><h3 class="card-title">Cost by service</h3></div>
             <div class="card-body">
-              <canvas id="cost-pie-chart" style="height: 250px;"></canvas>
+              <div class="disc-chart"><canvas id="cost-pie-chart"></canvas></div>
+              <div class="disc-empty" id="cost-pie-empty" hidden></div>
             </div>
           </div>
         </div>
-        
         <div class="col-md-6">
-          <div class="card">
-            <div class="card-header">
-              <h3 class="card-title">Resources by Type</h3>
-            </div>
+          <div class="card home-card">
+            <div class="card-header"><h3 class="card-title">Resources by type</h3></div>
             <div class="card-body">
-              <canvas id="resource-donut-chart" style="height: 250px;"></canvas>
+              <div class="disc-chart"><canvas id="resource-donut-chart"></canvas></div>
+              <div class="disc-empty" id="resource-donut-empty" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="card home-card">
+            <div class="card-header"><h3 class="card-title">Resources by region</h3></div>
+            <div class="card-body">
+              <div class="disc-chart"><canvas id="region-bar-chart"></canvas></div>
+              <div class="disc-empty" id="region-bar-empty" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div class="col-md-6 disc-cost">
+          <div class="card home-card" id="cost-trend-container">
+            <div class="card-header"><h3 class="card-title">Cost trend</h3></div>
+            <div class="card-body">
+              <div class="disc-chart"><canvas id="cost-trend-chart"></canvas></div>
+              <div class="disc-empty" id="cost-trend-empty" hidden></div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Charts Row 2 -->
-      <div class="row">
-        <div class="col-md-6">
-          <div class="card">
-            <div class="card-header">
-              <h3 class="card-title">Resources by Region</h3>
-            </div>
-            <div class="card-body">
-              <canvas id="region-bar-chart" style="height: 250px;"></canvas>
-            </div>
-          </div>
-        </div>
-        
-        <!-- Historical Trends Placeholder or Chart -->
-        <div class="col-md-6">
-          <div class="card" id="cost-trend-container">
-            <div class="card-header">
-              <h3 class="card-title">Cost Trend</h3>
-            </div>
-            <div class="card-body">
-              <!-- Chart (shown when data available) -->
-              <canvas id="cost-trend-chart" style="height: 250px; display: none;"></canvas>
-              
-              <!-- Placeholder (shown when no historical data) -->
-              <div id="historical-placeholder" style="text-align: center; padding: 60px 20px;">
-                <i class="fas fa-chart-line fa-3x text-muted mb-3"></i>
-                <h5 class="text-muted">Historical Trends</h5>
-                <p class="text-muted">Available after running 2+ discoveries</p>
-                <small class="text-muted">Run another discovery to unlock trend analysis</small>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Resource Explorer (Collapsible) -->
-      <div class="card">
+      <!-- Resource and cost lists -->
+      <div class="card home-card">
         <div class="card-header">
-          <h3 class="card-title">Resource Explorer</h3>
-          <div class="card-tools">
-            <button type="button" class="btn btn-tool" data-card-widget="collapse">
-              <i class="fas fa-minus"></i>
-            </button>
-          </div>
+          <h3 class="card-title">Resources <span class="home-count" id="resources-count"></span></h3>
         </div>
         <div class="card-body">
-
-          <!-- Resources Table -->
-          <h5>Resources</h5>
           <div class="table-responsive">
-            <table id="resources-table" class="table table-bordered table-striped table-sm">
-              <thead>
-                <tr>
-                  <th>Resource Type</th>
-                  <th>Name</th>
-                  <th>Region</th>
-                  <th>Tags</th>
-                </tr>
-              </thead>
+            <table id="resources-table" class="table table-sm disc-table">
+              <thead><tr><th>Type</th><th>Name</th><th>Region</th><th>Tags</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
+          <div class="disc-empty" id="resources-empty" hidden></div>
+        </div>
+      </div>
 
-          <hr class="my-4">
-
-          <!-- Cost Breakdown Table -->
-          <h5>Cost Breakdown by Service</h5>
-          <div class="table-responsive">
-            <table id="costs-table" class="table table-bordered table-striped table-sm">
-              <thead>
-                <tr>
-                  <th>Service</th>
-                  <th>Cost ($)</th>
-                  <th>% of Total</th>
-                </tr>
-              </thead>
+      <div class="card home-card">
+        <div class="card-header"><h3 class="card-title">Cost by service</h3></div>
+        <div class="card-body">
+          <div class="table-responsive" id="costs-table-wrap">
+            <table id="costs-table" class="table table-sm disc-table">
+              <thead><tr><th>Service</th><th>Cost</th><th>Share</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
-
+          <div class="disc-empty" id="costs-empty" hidden></div>
         </div>
       </div>
 
@@ -650,9 +554,9 @@
 <script src="{{ static_content_url }}/static/plugins/datatables/jquery.dataTables.min.js"></script>
 <script src="{{ static_content_url }}/static/plugins/datatables-bs4/js/dataTables.bootstrap4.min.js"></script>
 <!-- Discovery Dashboard -->
-<script src="{{ static_content_url }}/static/custom/js/discovery-dashboard.js"></script>
+<script src="{{ static_content_url }}/static/custom/js/discovery-dashboard.js?v=4"></script>
 <!-- Compliance Status -->
-<script src="{{ static_content_url }}/static/custom/js/compliance-status.js"></script>
+<script src="{{ static_content_url }}/static/custom/js/compliance-status.js?v=2"></script>
 <!-- Alert Configuration -->
 <script src="{{ static_content_url }}/static/custom/js/cloud-account-alert-config.js?v=2"></script>
 <script src="{{ static_content_url }}/static/plugins/datatables-buttons/js/dataTables.buttons.min.js"></script>

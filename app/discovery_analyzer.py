@@ -120,7 +120,7 @@ class DiscoveryAnalyzer:
                 "current_value": round(latest_cost, 2),
                 "historical_mean": round(mean_cost, 2),
                 "z_score": round(z_score, 2),
-                "message": f"Cost {direction} detected: ${latest_cost:.2f} vs average ${mean_cost:.2f} ({pct_change:.1f}% change, {abs(z_score):.1f}σ from normal)"
+                "message": f"Cost {direction} detected: {latest_cost:,.2f} vs average {mean_cost:,.2f} ({pct_change:.1f}% change, {abs(z_score):.1f}σ from normal)"
             })
 
         return anomalies
@@ -294,9 +294,9 @@ class DiscoveryAnalyzer:
 
         for anomaly in cost_anomalies:
             if anomaly["severity"] == "severe":
-                recommendations.append(f"⚠️ Urgent: Investigate {anomaly['direction']} in costs (${anomaly['current_value']:.2f})")
+                recommendations.append(f"⚠️ Urgent: Investigate {anomaly['direction']} in costs ({anomaly['current_value']:,.2f})")
             elif anomaly["severity"] == "moderate":
-                recommendations.append(f"💡 Review recent cost {anomaly['direction']} (${anomaly['current_value']:.2f} vs ${anomaly['historical_mean']:.2f} average)")
+                recommendations.append(f"💡 Review recent cost {anomaly['direction']} ({anomaly['current_value']:,.2f} vs {anomaly['historical_mean']:,.2f} average)")
 
         for anomaly in resource_anomalies:
             if anomaly["severity"] == "severe":
@@ -315,7 +315,7 @@ class DiscoveryAnalyzer:
             predicted_cost = predictions["cost"]["predicted_value"]
             latest_cost = self.discoveries[-1]["total_cost"]
             if predicted_cost > latest_cost * 1.2:  # >20% increase predicted
-                recommendations.append(f"🔮 Cost forecast shows potential increase to ${predicted_cost:.2f} in next period")
+                recommendations.append(f"🔮 Cost forecast shows potential increase to {predicted_cost:,.2f} in next period")
 
         # If no specific issues, add general advice
         if not recommendations:
@@ -337,6 +337,36 @@ class DiscoveryAnalyzer:
             "trends": {"cost": None, "resources": None},
             "recommendations": ["📊 Run at least 2 more discoveries to enable trend analysis and anomaly detection"]
         }
+
+    @staticmethod
+    def notices(anomalies: Dict[str, Any], trends: Dict[str, Any], predictions: Any, latest_cost: float) -> List[Dict[str, str]]:
+        """Plain things worth a look, for the account page. Amounts carry no currency symbol: the
+        billing currency isn't collected, and one account is billed in one currency.
+        Only real findings, never an all-clear or a "run more discoveries" filler. level: danger | warn | info."""
+        out = []
+        for a in anomalies.get("cost_anomalies") or []:
+            out.append({
+                "level": "danger" if a["severity"] == "severe" else "warn",
+                "title": f"Cost {'rose' if a['direction'] == 'increase' else 'fell'} to {a['current_value']:,.2f}, "
+                         f"against an average of {a['historical_mean']:,.2f}",
+                "sub": "Unusual compared with recent discoveries of this account.",
+            })
+        for a in anomalies.get("resource_anomalies") or []:
+            out.append({
+                "level": "danger" if a["severity"] == "severe" else "warn",
+                "title": f"Resource count {'rose' if a['direction'] == 'increase' else 'fell'} to {a['current_value']:,}, "
+                         f"against an average of {a['historical_mean']:,.0f}",
+                "sub": "Unusual compared with recent discoveries of this account.",
+            })
+        cost_trend = (trends or {}).get("cost")
+        if cost_trend and cost_trend["direction"] == "increasing" and cost_trend["strength"] in ("strong", "moderate"):
+            out.append({"level": "info", "title": "Cost has been rising over recent discoveries",
+                        "sub": "Worth checking what grew."})
+        predicted = ((predictions or {}).get("cost") or {}).get("predicted_value")
+        if predicted is not None and predicted > latest_cost * 1.2:
+            out.append({"level": "info", "title": f"At this rate, cost could reach {predicted:,.2f} by the next discovery",
+                        "sub": "A projection from the recent trend."})
+        return out
 
     def get_summary_statistics(self) -> Dict[str, Any]:
         """
@@ -365,3 +395,27 @@ class DiscoveryAnalyzer:
                 "median": statistics.median(resources)
             }
         }
+
+
+def account_insights(history: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Trends, anomalies and notices for one account's discovery history (from
+    get_discovery_history). Resource findings use every completed discovery; cost findings
+    use only those that had cost data, since a missing cost is not a $0 cost.
+    Shared by the account page and the AI tools."""
+    done = [h for h in history if h.get("status", "success") == "success"]
+    with_cost = [h for h in done if h.get("cost_available", True)]
+    out = {"anomalies": {"cost_anomalies": [], "resource_anomalies": []}, "trends": {"cost": None, "resources": None},
+           "notices": [], "discoveries": len(done), "discoveries_with_cost": len(with_cost)}
+    if len(done) < 2:
+        return out
+    everything = DiscoveryAnalyzer(done).get_insights()
+    costed = DiscoveryAnalyzer(with_cost).get_insights() if len(with_cost) >= 2 else {}
+    out["trends"] = dict(everything.get("trends") or {})
+    out["trends"]["cost"] = (costed.get("trends") or {}).get("cost")
+    out["anomalies"] = dict(everything.get("anomalies") or {})
+    out["anomalies"]["cost_anomalies"] = (costed.get("anomalies") or {}).get("cost_anomalies", [])
+    if len(with_cost) == len(done):
+        out["recommendations"] = everything.get("recommendations")
+    latest_cost = max(with_cost, key=lambda h: h["discovered_at"])["total_cost"] if with_cost else 0
+    out["notices"] = DiscoveryAnalyzer.notices(out["anomalies"], out["trends"], costed.get("predictions"), latest_cost)
+    return out

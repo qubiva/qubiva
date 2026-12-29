@@ -37,7 +37,7 @@ router = APIRouter()
 
 
 @router.get("/dashboard")
-@page("Home", NavGroup.MAIN, "fas fa-tachometer-alt", keywords=("dashboard", "start"))
+@page("Dashboard", NavGroup.MAIN, "fas fa-tachometer-alt", keywords=("home", "start", "overview"))
 @permissions([])
 async def dashboard_home(
     request: Request,

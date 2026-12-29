@@ -206,7 +206,7 @@ async def failures(db, access: Access, scope: Optional[str]) -> dict:
     return {"items": items, "total": len(found)}
 
 
-# Statuses an exclusion ("not needed for this account") never hides
+# Statuses an exclusion from a coverage check never hides
 REAL_PROBLEMS = ("failed", "violations", "couldnt_run", "broken")
 EXCLUSION_AREAS = ("inventory", "compliance", "alerts")
 
@@ -255,10 +255,8 @@ async def coverage(db, access: Access, scope: Optional[str]) -> dict:
               "target": r["account"], "last_attempt": r["last_attempt"], "last_good": r["last_good"],
               "every": r["every"], "url": r["url"]} for r in rows if r["status"] in ("failed", "stale")]
     items.sort(key=lambda i: (i["status"] != "failed", i.get("last_good") or ""))
-    stale = [r["last_good"] for r in rows if r["status"] == "stale" and r["last_good"]]
-    good = [r["last_good"] for r in rows if r["last_good"]]
+    # no single time for many accounts: each account's own date is on its row and in the lists
     return {"accounts": len(rows), "truncated": len(rows) >= COVERAGE_ACCOUNTS, "counts": counts,
-            "last_discovery": max(good, default=None), "oldest_stale": min(stale, default=None),
             "fresh_days": fresh_days(), "items": items[:MAX_ITEMS], "total": len(items)}
 
 
@@ -325,7 +323,7 @@ async def inventory_rows(db, access: Access, scope: Optional[str]) -> List[dict]
             status = "current"
         excluded = excluded_from(row, "inventory")
         if excluded and status not in REAL_PROBLEMS:
-            status = "excluded"   # marked not needed; a real problem (failed) still shows
+            status = "excluded"   # excluded from the check; a real problem (failed) still shows
         project, platform, account = row["project_name"], row.get("cloud_platform"), row["account_id"]
         out.append({"project": project, "account": account, "cloud_platform": platform, "status": status,
                     "excluded": excluded,
@@ -554,7 +552,7 @@ async def build(db, access: Access, scope: Optional[str], prefs: dict) -> dict:
     if "coverage" in results:
         cov = results["coverage"]
         sections["coverage"] = {"status": status["coverage"], **({k: cov[k] for k in (
-            "accounts", "counts", "truncated", "last_discovery", "oldest_stale", "fresh_days")}
+            "accounts", "counts", "truncated", "fresh_days")}
                                                                 if cov else {})}
     for name in ("runs", "projects"):
         if name in results:

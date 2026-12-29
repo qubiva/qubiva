@@ -192,8 +192,11 @@ async def test_coverage_states(db):
     stale = {i["target"]: i for i in got["items"] if i["status"] == "stale"}
     assert stale["333"]["every"] == 86400               # judged by its daily schedule
     assert stale["555"]["every"] is None                # no schedule: judged by the 7-day window
-    # the oldest stale data is reported, never hidden behind the freshest account
-    assert got["oldest_stale"] == stale["555"]["last_good"] and got["last_discovery"] > got["oldest_stale"]
+    # no single time stands for many accounts; each account's date is on its own row
+    assert "last_discovery" not in got and "oldest_stale" not in got
+    from app import home_status
+    listed = await home_status.list_rows(db, access("cloud"), None, "inventory", "stale")
+    assert [i["title"] for i in listed["items"]] == ["555", "333"]   # the longest without good data first
     assert (await home.coverage(db, access("viewer"), None))["accounts"] == 0  # no account read
 
 
@@ -328,7 +331,7 @@ async def test_pages_follow_their_declared_permissions(db):
     from app.app import app
     viewer = Searcher(db, access("viewer"), app, current_project="pay")
     titles = {r["title"] for r in viewer.pages("", None)}
-    assert {"Home", "Your Projects", "Workspaces", "Tasks"} <= titles
+    assert {"Dashboard", "Your Projects", "Workspaces", "Tasks"} <= titles
     assert not titles & {"Manage Users", "Audit Log", "AI Governance", "Edit Project", "Create Workspace",
                          "Cloud Credentials", "Service Tokens"}
     admin_titles = {r["title"] for r in Searcher(db, access("root", ["org_admin"]), app, "pay").pages("", None)}
@@ -451,7 +454,7 @@ async def test_not_needed_hides_blind_spots_never_real_problems(db):
     await db.cloud_accounts.update_one({"account_id": "222"}, {"$set": {
         "coverage_exclusions": {"inventory": mark, "compliance": mark, "alerts": mark}}})
     inv = {r["account"]: r["status"] for r in await home.inventory_rows(db, access("cloud"), None)}
-    assert inv["444"] == "excluded"        # never discovered, but not needed
+    assert inv["444"] == "excluded"        # never discovered, but excluded from the check
     assert inv["222"] == "failed"          # a failed discovery still shows
     cmp = {r["account"]: r["status"] for r in await home_status.compliance_rows(db, access("cloud"), None)}
     assert cmp["444"] == "excluded" and cmp["222"] == "couldnt_run"
@@ -462,7 +465,7 @@ async def test_not_needed_hides_blind_spots_never_real_problems(db):
     assert tiles["alerts"]["unmonitored"] == 2 and tiles["alerts"]["excluded"] == 1
     # the list says who marked it; the buttons are only for who may edit the account
     got = await home_status.list_rows(db, access("cloud"), None, "inventory", "excluded")
-    assert "marked not needed by admin" in got["items"][0]["subtitle"] and "exclusion" not in got["items"][0]
+    assert "excluded by admin" in got["items"][0]["subtitle"] and "exclusion" not in got["items"][0]
     editor = Access(_rbac(), "ed", [], {"pay": ["project_cloud_account_editor"]})
     got = await home_status.list_rows(db, editor, None, "inventory", "excluded")
     assert got["items"][0]["exclusion"]["excluded"] is True
@@ -488,3 +491,35 @@ async def test_getting_started_starts_expanded(db):
     assert got["collapsed"] is False
     got = (await home.build(db, admin, "pay", {"checklist_collapsed": True}))["sections"]["checklist"]
     assert got["collapsed"] is True
+
+
+async def test_project_page_shows_what_each_role_may_see(db):
+    from types import SimpleNamespace
+    from app.routes import home as routes
+    await db.credentials.insert_one({"project_name": "pay", "credential_name": "c1", "credential_type": "aws",
+                                     "auth_secrets": {"type": "key_pair", "secret_access_key": "never-returned"}})
+    await db.github_repos.insert_one({"project_name": "pay", "repo_name": "infra", "branch": "main", "token": "x"})
+    await db.workspaces.update_one({"project_name": "pay", "name": "network-prod"}, {"$set": {"github_repo_name": "infra"}})
+
+    async def page_for(acc):
+        async def load(_user):
+            return acc
+        with patch.object(routes, "db_manager", SimpleNamespace(db=db)), patch.object(routes.Access, "load", load):
+            return await routes.project_overview.__wrapped__(project_name="pay", user={}, user_permissions=[])
+
+    viewer = await page_for(access("viewer"))
+    assert viewer["roles"] == ["Viewer"] and not any(viewer["can"].values())
+    assert not viewer["accounts_detailed"] and "inventory" not in viewer["accounts"][0]   # names only
+    assert "credentials" not in viewer and not viewer["runs_visible"]
+    assert viewer["workspaces"][0]["last_run"] is None
+    assert viewer["repositories"] == [{"repository": "infra", "branch": "main", "used_by": 1}]
+    cloud = await page_for(access("cloud"))
+    assert cloud["accounts_detailed"]
+    row = next(a for a in cloud["accounts"] if a["account"] == "111")
+    assert row["compliance"]["status"] == "violations" and row["alerts"]["open"] == 3
+    dm = await page_for(access("dm"))
+    assert dm["runs_visible"] and next(w for w in dm["workspaces"] if w["workspace"] == "network-prod")["last_run"]["waiting"]
+    admin = await page_for(access("root", ["org_admin"]))
+    assert all(admin["can"].values()) and admin["roles"] == ["Org admin"]
+    assert admin["credentials"] == {"total": 1, "by_cloud": {"AWS": 1}}
+    assert "never-returned" not in str(admin)

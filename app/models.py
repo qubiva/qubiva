@@ -600,7 +600,6 @@ class Models:
         """Summary statistics for a discovery."""
         total_resources: int
         total_cost: float
-        currency: str = "USD"
         by_type: Dict[str, int] = Field(
             default_factory=dict,
             description="Resource counts by type"
@@ -624,6 +623,14 @@ class Models:
         cost_status: Optional[str] = Field(
             default=None,
             description="Why cost data is missing (no cost source, or the cost query failed); None when costs loaded"
+        )
+        type_labels: Dict[str, str] = Field(
+            default_factory=dict,
+            description="Display name per resource type, e.g. aws_s3_bucket: S3 Bucket"
+        )
+        has_cost_source: bool = Field(
+            default=True,
+            description="False when the cloud has no cost data source at all (e.g. GCP)"
         )
 
     class NormalizedResource(BaseModel):
@@ -671,6 +678,10 @@ class Models:
             default_factory=list,
             description="Actionable recommendations"
         )
+        notices: List[Dict[str, str]] = Field(
+            default_factory=list,
+            description="Findings worth a look: level (danger, warn, info), title, sub. Empty when there are none"
+        )
 
     class ChartData(BaseModel):
         """Chart.js compatible data structure."""
@@ -683,6 +694,7 @@ class Models:
         discovered_at: str
         total_resources: int
         total_cost: float
+        cost_available: bool = True
         status: Literal["success", "incomplete"]
 
     class DashboardResponse(BaseModel):

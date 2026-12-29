@@ -616,17 +616,33 @@ kbd { background-color: #57606a; color: #fff; }
 .home-action:disabled, .home-action:disabled:hover { opacity: .45; cursor: default; background: #f6f8fa; border-color: #d0d7de; color: #24292f; }
 
 
-/* What a cloud account needs (utils/coverage.js): account page and project page */
-.cov-rows { display: grid; grid-template-columns: max-content max-content 1fr max-content; gap: 6px 14px; align-items: center; }
-.cov-row { display: contents; }
-.cov-area { font-weight: 600; color: #252423; }
-.cov-state { font-weight: 600; }
-.cov-state.on { color: #2f855a; }
-.cov-state.off { color: #6e7781; }
-.cov-by { color: #6e7781; font-size: 12px; }
-.cov-row .cov-state.on + .cov-toggle { grid-column: 4; }
-.cov-help { margin-top: 8px; color: #6e7781; font-size: 12px; }
+/* Chevron that opens a row (project page accounts, account page findings) */
+.pp-expand {
+  width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  border: 1px solid #d0d7de; border-radius: 4px; background: #f6f8fa; color: #57606a; transition: background-color .12s, color .12s;
+}
+.pp-expand:hover { background: #0078d4; border-color: #0078d4; color: #fff; }
+.pp-expand i { transition: transform .15s; }
+.pp-expand[aria-expanded="true"] i { transform: rotate(90deg); }
+
+/* Coverage checks (utils/coverage.js): account page and project page. One line per check:
+   a switch labelled with what it does; when off, who turned it off. */
+.cov-list { border: 1px solid #eaeef2; border-radius: 4px; background: #fff; }
+.cov-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px;
+            padding: 8px 12px; border-bottom: 1px solid #eaeef2; }
+.cov-item:last-child { border-bottom: 0; }
+.cov-switch { margin: 0; min-height: 1.25rem; }
+.cov-switch .custom-control-label { cursor: pointer; color: #252423; line-height: 1.5rem; }   /* centred on the switch */
+.cov-item.off .custom-control-label, .cov-item.off .cov-read { color: #57606a; }
+.cov-read { display: inline-flex; align-items: center; gap: 10px; color: #252423; }
+.cov-icon { font-size: 18px; color: #0078d4; }
+.cov-item.off .cov-icon { color: #8c959f; }
+.cov-who { color: #6e7781; font-size: 12px; }
+.cov-help { margin-top: 6px; color: #6e7781; font-size: 12px; }
+@media (max-width: 575.98px) { .cov-who { flex-basis: 100%; padding-left: 2.25rem; } }   /* under the sentence */
+
+/* Phones: a long username shortens with … instead of pushing the top bar off screen */
 @media (max-width: 575.98px) {
-  .cov-rows { grid-template-columns: 1fr max-content; }
-  .cov-area { grid-column: 1 / -1; margin-top: 4px; }
+  .logout-pill__user { display: inline-block; max-width: 28vw; overflow: hidden; text-overflow: ellipsis;
+                       white-space: nowrap; vertical-align: middle; }
 }

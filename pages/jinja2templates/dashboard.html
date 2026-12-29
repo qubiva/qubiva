@@ -1,12 +1,12 @@
 {% extends "dashboard_base.html" %}
 {% block global_stats_styles %}
 {{ super() }}
-<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/home.css?v=16">
+<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/home.css?v=17">
 {% endblock %}
 
-{% block title %}Home - Qubiva Dashboard{% endblock %}
+{% block title %}Dashboard - Qubiva{% endblock %}
 
-{# Home has its own search box in the middle of the page: no second one in the top bar #}
+{# The Dashboard has its own search box in the middle of the page: no second one in the top bar #}
 {% block topbar_search %}{% endblock %}
 
 {% block content %}
@@ -21,7 +21,7 @@
     </div>
     <!-- the page title, with the scope for the whole page opposite it -->
     <div class="home-titlebar">
-      <h5 class="page-title">Home</h5>
+      <h5 class="page-title">Dashboard</h5>
       <div class="home-scope" id="home-scope"></div>
     </div>
   </div>
@@ -104,5 +104,5 @@
 
 {% block global_stats_scripts %}
 {{ super() }}
-<script src="{{ static_content_url }}/static/custom/js/home.js?v=12"></script>
+<script src="{{ static_content_url }}/static/custom/js/home.js?v=15"></script>
 {% endblock %}

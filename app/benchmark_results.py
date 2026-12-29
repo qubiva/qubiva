@@ -61,7 +61,7 @@ def aggregate_benchmark_results(benchmark_data):
             'summary': {
                 'alarm': 0, 'ok': 0, 'skip': 0,
                 'error': summary_stats.get('error', 0),
-                'info': 0, 'total_applicable': 0, 'compliance_score': 0
+                'info': 0, 'total_applicable': 0, 'compliance_score': None
             },
             'benchmark_title': benchmark_data.get('title', 'Compliance Benchmark'),
             'failed_controls': [],
@@ -128,9 +128,11 @@ def aggregate_benchmark_results(benchmark_data):
     # Start extraction from root
     extract_controls(benchmark_data)
 
-    # Calculate compliance score
-    total_applicable = summary_stats['alarm'] + summary_stats['ok'] + summary_stats['error']
-    compliance_score = round((summary_stats['ok'] / total_applicable * 100), 1) if total_applicable > 0 else 0
+    # Score = passed out of what could be evaluated. Errors (a check that could not run) are
+    # neither a pass nor a fail, so they are reported on their own, not counted against it.
+    # Nothing evaluated: no score (None), not 0%.
+    total_applicable = summary_stats['alarm'] + summary_stats['ok']
+    compliance_score = round((summary_stats['ok'] / total_applicable * 100), 1) if total_applicable > 0 else None
 
     return {
         'summary': {

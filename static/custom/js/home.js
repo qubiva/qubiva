@@ -4,6 +4,9 @@
     'use strict';
 
     var state = { data: null, showAll: false, filter: null, loadedAt: 0 };
+    // On a project page the same parts show that one project: no scope picker, and
+    // nothing org-wide (Platform health). <div id="home-root" data-project="...">
+    var FIXED = (document.getElementById('home-root') || {}).dataset ? document.getElementById('home-root').dataset.project : '';
     var SHOW = 6;
 
     function esc(s) {
@@ -88,7 +91,7 @@
             return row({ url: i.url, list: i.list ? $.extend({ title: i.benchmark + ' · ' + what.trim() }, i.list) : null,
                 icon: 'fas fa-shield-alt', tone: 'danger', badge: reason(i.reason, 'danger'),
                 title: i.benchmark + ' · ' + (many ? what + i.accounts + ' accounts' : i.target),
-                sub: many ? (i.since ? 'latest result ' + ago(i.since) : '') :
+                sub: many ? '' :
                     [i.project, platform(i.cloud_platform), i.status === 'couldnt_run' ? 'the benchmark could not run' :
                      (i.since ? 'latest result ' + ago(i.since) : '')].filter(Boolean).join(' · ') });
         }
@@ -163,19 +166,15 @@
             if (inv.status === 'error') html.push(unavailable('fas fa-satellite-dish', 'Inventory'));
             else if (!inv.accounts) html.push(tile('inventory', 'fas fa-satellite-dish', 'Inventory', 'No cloud accounts yet', []));
             else html.push(tile('inventory', 'fas fa-satellite-dish', 'Inventory',
-                inv.accounts === 1 ? (inv.current ? 'Up to date' : inv.stale ? 'Out of date' : inv.failed ? 'Discovery failed' :
-                    inv.running ? 'Discovery running' : 'Not discovered yet') :
-                    inv.current + ' of ' + (inv.accounts - (inv.excluded || 0)) + ' up to date',
-                inv.accounts === 1 ? [] : [
+                inv.current + ' of ' + (inv.accounts - (inv.excluded || 0)) + ' up to date',
+                [
                     line(inv.stale, unit(inv.stale, 'account') + ' out of date', 'warn', listAttr('inventory', 'stale')),
                     line(inv.failed, unit(inv.failed, 'account') + ' failed', 'bad', listAttr('inventory', 'failed')),
                     line(inv.never, unit(inv.never, 'account') + ' never discovered', 'blind', listAttr('inventory', 'never'),
                         'No discovery in the last ' + inv.retention_days + ' days (runs are kept that long)'),
                     line(inv.running, unit(inv.running, 'account') + ' running', 'muted'),
-                    line(inv.excluded, 'not needed', 'muted', listAttr('inventory', 'excluded'))],
-                inv.stale && inv.oldest_stale ? 'oldest data ' + ago(inv.oldest_stale) :
-                    (inv.last_discovery ? 'last discovery ' + ago(inv.last_discovery) : ''),
-                'Up to date: discovered successfully within its schedule, or within ' + inv.fresh_days +
+                    line(inv.excluded, unit(inv.excluded, 'account') + ' excluded', 'muted', listAttr('inventory', 'excluded'))],
+                '', 'Up to date: discovered successfully within its schedule, or within ' + inv.fresh_days +
                     ' days when it has no schedule.'));
         }
         if (cmp) {
@@ -192,7 +191,7 @@
                  line(cmp.stale, unit(cmp.stale, 'account') + ' out of date', 'warn', listAttr('compliance', 'stale')),
                  line(cmp.never, unit(cmp.never, 'account') + ' never benchmarked', 'blind', listAttr('compliance', 'never'),
                      'No benchmark in the last ' + cmp.retention_days + ' days (runs are kept that long)'),
-                 line(cmp.excluded, 'not needed', 'muted', listAttr('compliance', 'excluded'))],
+                 line(cmp.excluded, unit(cmp.excluded, 'account') + ' excluded', 'muted', listAttr('compliance', 'excluded'))],
                 '', 'Passing: the latest result of every benchmark the account runs passed all checks, within its schedule ' +
                     'or ' + cmp.fresh_days + ' days.'));
         }
@@ -206,8 +205,7 @@
                      'The alert setup for these accounts is marked invalid'),
                  line(al.unmonitored, unit(al.unmonitored, 'account') + ' not sending alerts', 'blind', listAttr('alerts', 'unmonitored'),
                      'Alerting has not been set up for these accounts'),
-                 line(al.excluded, 'not needed', 'muted', listAttr('alerts', 'excluded'))],
-                al.open && al.oldest ? 'oldest ' + ago(al.oldest) : ''));
+                 line(al.excluded, unit(al.excluded, 'account') + ' excluded', 'muted', listAttr('alerts', 'excluded'))], ''));
         }
         if (ch) {
             if (ch.status === 'error') html.push(unavailable('fas fa-cube', 'Changes'));
@@ -266,7 +264,7 @@
         var ex = i.exclusion, buttons = '';
         if (ex) {
             buttons = '<button type="button" class="home-action" data-exclusion="' + esc(JSON.stringify(
-                $.extend({}, ex, { excluded: !ex.excluded }))) + '">' + (ex.excluded ? 'Include again' : 'Not needed') + '</button>';
+                $.extend({}, ex, { excluded: !ex.excluded }))) + '">' + (ex.excluded ? 'Include' : 'Exclude') + '</button>';
         }
         return '<div class="home-row home-list-row"><span class="ic info"><i class="' +
             (i.kind === 'workspace' ? 'fas fa-cube' : 'fas fa-cloud') + '"></i></span>' +
@@ -452,7 +450,7 @@
     function render(data) {
         state.data = data;
         var s = data.sections || {};
-        renderScope(data.scope || {});
+        if (!FIXED) renderScope(data.scope || {});
         $('#home-loading, #home-error').addClass('d-none');
         if (!data.scope.has_projects && !s.checklist) {
             $('#home-body').addClass('d-none');
@@ -471,7 +469,7 @@
         }
         renderTiles(s.tiles);
         renderAttention(s.attention || { items: [] }, s.coverage);
-        renderPlatform(s.platform);
+        if (!FIXED) renderPlatform(s.platform);
         renderRecent(s.recent);
         renderProjects(s.projects);
         renderRuns(s.runs);
@@ -488,6 +486,7 @@
     }
 
     function load(params) {
+        if (FIXED) params = { scope: FIXED };
         $.getJSON('/api/v1/home', params || {}).done(function (data) {
             state.loadedAt = Date.now();
             render(data);
@@ -550,5 +549,8 @@
         }
     });
 
-    $(load);
+    $(function () { load(); });
+
+    window.Qubiva = window.Qubiva || {};
+    window.Qubiva.home = { reload: function () { load(); } };
 })();

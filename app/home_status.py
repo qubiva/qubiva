@@ -115,7 +115,7 @@ async def compliance_rows(db, access: Access, scope: Optional[str]) -> List[dict
             status = "couldnt_run"  # attempted, never produced a result
         excluded = excluded_from(acc, "compliance")
         if excluded and status not in REAL_PROBLEMS:
-            status = "excluded"   # marked not needed; violations and failed runs still show
+            status = "excluded"   # excluded from the check; violations and failed runs still show
         out.append({"project": key[0], "account": key[1], "cloud_platform": acc.get("cloud_platform"),
                     "status": status, "excluded": excluded, "benchmarks": sorted(set(att) | set(res)), "violations": violations,
                     "broken": broken, "newest": newest,
@@ -170,7 +170,7 @@ async def monitoring_rows(db, access: Access, scope: Optional[str]) -> List[dict
         status = "broken" if cfg.get("status") == "invalid" else ("monitored" if cfg.get("configured") else "unmonitored")
         excluded = excluded_from(r, "alerts")
         if excluded and status not in REAL_PROBLEMS:
-            status = "excluded"   # marked not needed; broken forwarding still shows
+            status = "excluded"   # excluded from the check; broken forwarding still shows
         out.append({"project": r["project_name"], "account": r["account_id"], "cloud_platform": r.get("cloud_platform"),
                     "status": status, "excluded": excluded,
                     "url": f"{_p(r['project_name'])}/cloud_accounts/{r.get('cloud_platform')}/{r['account_id']}/alerts"})
@@ -239,8 +239,7 @@ async def tiles(db, access: Access, scope: Optional[str], sections: dict) -> dic
         cov = sections.get("coverage")
         if cov is None:
             raise RuntimeError("inventory unavailable")
-        return {"accounts": cov["accounts"], **cov["counts"], "oldest_stale": cov.get("oldest_stale"),
-                "last_discovery": cov.get("last_discovery"), "fresh_days": fresh_days(), "retention_days": keep}
+        return {"accounts": cov["accounts"], **cov["counts"], "fresh_days": fresh_days(), "retention_days": keep}
 
     async def compliance():
         rows = sections.get("compliance")
@@ -255,8 +254,7 @@ async def tiles(db, access: Access, scope: Optional[str], sections: dict) -> dic
         a = sections.get("alerts")
         if a is None:
             raise RuntimeError("alerts unavailable")
-        data.update({"open": a.get("alerts", 0), "accounts_with_open": a.get("total", 0),
-                     "oldest": min((i.get("since") or "" for i in a.get("items") or [] if i.get("since")), default=None)})
+        data.update({"open": a.get("alerts", 0), "accounts_with_open": a.get("total", 0)})
         if can_accounts:
             rows = await monitoring_rows(db, access, scope)
             data.update({"accounts": len(rows), "unmonitored": _count(rows, "unmonitored"),
@@ -320,15 +318,15 @@ LIST_INFO = {
                            "Alert forwarding was set up for these accounts, but it is marked invalid. Check it on the "
                            "account\u2019s Alerts page.", "Fix"),
     ("alerts", "monitored"): ("Sending alerts to Qubiva", "", "Open"),
-    ("inventory", "excluded"): ("Discovery not needed",
-                                "These accounts were marked as not needing discovery, so they are left out of the "
-                                "counts. A failed discovery still shows.", "Open"),
-    ("compliance", "excluded"): ("Benchmarks not needed",
-                                 "These accounts were marked as not needing benchmarks, so they are left out of the "
-                                 "counts. Violations and runs that couldn\u2019t run still show.", "Open"),
-    ("alerts", "excluded"): ("Alerts not needed",
-                             "These accounts were marked as not needing alert forwarding, so they are left out of the "
-                             "counts. Broken forwarding still shows.", "Open"),
+    ("inventory", "excluded"): ("Excluded from the discovery check",
+                                "Qubiva doesn\u2019t flag these accounts as never discovered or out of date. Discovery "
+                                "itself keeps working, and a failed discovery still shows.", "Open"),
+    ("compliance", "excluded"): ("Excluded from the benchmark check",
+                                 "Qubiva doesn\u2019t flag these accounts as never benchmarked or out of date. Benchmarks "
+                                 "keep working, and violations or benchmarks that couldn\u2019t run still show.", "Open"),
+    ("alerts", "excluded"): ("Excluded from the alert forwarding check",
+                             "Qubiva doesn\u2019t flag these accounts as not sending alerts. Alerts that do arrive still "
+                             "show, and so does broken forwarding.", "Open"),
     ("changes", "failing"): ("Workspaces failing", "The latest run of these workspaces failed.", "Open"),
     ("changes", "never"): ("Workspaces not run",
                            "These workspaces have had no run in the last {keep} days.", "Open"),
@@ -344,7 +342,7 @@ LISTS = {
 }
 
 
-# the lists where an account can be marked not needed, or included again
+# the lists where an account can be excluded from a check, or included again
 EXCLUDABLE = {"inventory": ("never", "stale", "excluded"), "compliance": ("never", "stale", "unknown", "excluded"),
               "alerts": ("unmonitored", "excluded")}
 
@@ -371,7 +369,10 @@ async def list_rows(db, access: Access, scope: Optional[str], tile: str, state: 
     if term:
         rows = [r for r in rows if term in (r.get("account") or r.get("workspace") or "").lower()
                 or term in r["project"].lower()]
-    rows.sort(key=lambda r: (r["project"], r.get("account") or r.get("workspace") or ""))
+    if state == "stale":  # the longest without good data first
+        rows.sort(key=lambda r: r.get("last_good") or r.get("newest") or "")
+    else:
+        rows.sort(key=lambda r: (r["project"], r.get("account") or r.get("workspace") or ""))
     items = []
     for r in rows[:limit]:
         name = r.get("account") or r.get("workspace")
@@ -385,7 +386,7 @@ async def list_rows(db, access: Access, scope: Optional[str], tile: str, state: 
             sub.append("couldn't run: " + ", ".join(r["broken"]))
         ex = r.get("excluded")
         if ex:
-            sub.append(f"marked not needed by {ex.get('by') or 'someone'}")
+            sub.append(f"excluded by {ex.get('by') or 'someone'}")
         item = {"kind": kind, "title": name, "subtitle": " · ".join(s for s in sub if s), "url": r["url"]}
         if kind == "account" and tile in EXCLUDABLE and state in EXCLUDABLE[tile] \
                 and access.can(r["project"], "project_cloud_account_edit"):
