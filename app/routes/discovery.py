@@ -34,8 +34,9 @@ from app.auth.cloud_auth import MultiCloudAuthentication
 from app.decorators import permissions, track_request, schedulable_endpoint, validate_resource
 from app.request_manager import RequestTracker
 from app.discovery_executor import DiscoveryJobTrigger
-from app.discovery_analyzer import DiscoveryAnalyzer
+from app.discovery_analyzer import DiscoveryAnalyzer, account_insights
 from app.chart_data_builder import ChartDataBuilder
+from app.discovery_query import build_cost_query
 from app.scheduler import Scheduler
 
 logger = logging.getLogger("uvicorn.error")
@@ -848,29 +849,28 @@ async def get_cloud_account_dashboard(
             limit=history_limit
         )
 
-        # 3. Run statistical analysis (if enough history)
-        insights = {}
-        if len(history) >= 2:
-            analyzer = DiscoveryAnalyzer(history)
-            insights = analyzer.get_insights()
-        else:
-            insights = {
-                "message": "Run more discoveries to unlock insights",
-                "anomalies": {"cost_anomalies": [], "resource_anomalies": []},
-                "trends": {"cost": None, "resources": None},
-                "recommendations": ["Run at least 2 discoveries to enable analysis"]
-            }
+        # 3. Trends, anomalies and notices; cost ones only from discoveries that had cost data
+        insights = account_insights(history)
 
         # 4. Build chart data
         chart_builder = ChartDataBuilder(latest_data)
         chart_data = chart_builder.build_all_charts()
 
-        # Add trend charts if we have history
-        if len(history) >= 2:
-            chart_data["cost_trend_line"] = chart_builder.build_cost_trend_line_chart(history)
-            chart_data["resource_trend_line"] = chart_builder.build_resource_trend_line_chart(history)
-            chart_data["combined_trend"] = chart_builder.build_combined_trend_chart(history)
+        # Trend charts once there are two discoveries; the cost trend only over those with cost data
+        done = [h for h in history if h.get("status", "success") == "success"]
+        with_cost = [h for h in done if h.get("cost_available", True)]
+        if len(with_cost) >= 2:
+            chart_data["cost_trend_line"] = chart_builder.build_cost_trend_line_chart(with_cost)
+        if len(done) >= 2:
+            chart_data["resource_trend_line"] = chart_builder.build_resource_trend_line_chart(done)
             chart_data["tagging_compliance"] = chart_builder.build_tagging_compliance_chart()
+
+        summary = dict(latest_data["summary"])
+        named = set(summary.get("by_type", {})) | {s.get("resource_type", "") for s in summary.get("skipped_resource_types", [])}
+        summary["type_labels"] = {t: chart_builder._format_resource_type(t) for t in named if t}
+        # False when the cloud has no cost data source at all (GCP today): the page then hides
+        # its cost parts instead of saying "not available" for something nobody can fix
+        summary["has_cost_source"] = bool(build_cost_query(cloud_platform).strip())
 
         # 5. Combine everything
         response = {
@@ -878,7 +878,7 @@ async def get_cloud_account_dashboard(
             "provider": cloud_platform,
             "request_id": latest_data["request_id"],
             "discovered_at": latest_data["discovered_at"],
-            "summary": latest_data["summary"],
+            "summary": summary,
             "insights": insights,
             "chart_data": chart_data,
             "resources": latest_data.get("resources", []),

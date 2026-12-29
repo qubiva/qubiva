@@ -189,7 +189,7 @@ class ChartDataBuilder:
         return {
             "labels": labels,
             "datasets": [{
-                "label": "Cost ($)",
+                "label": "Cost",
                 "data": data,
                 "backgroundColor": self.COLORS['success']
             }]
@@ -215,7 +215,7 @@ class ChartDataBuilder:
         return {
             "labels": labels,
             "datasets": [{
-                "label": "Cost ($)",
+                "label": "Cost",
                 "data": costs,
                 "borderColor": self.COLORS['primary'],
                 "backgroundColor": 'rgba(60, 141, 188, 0.1)',
@@ -266,7 +266,7 @@ class ChartDataBuilder:
             "labels": labels,
             "datasets": [
                 {
-                    "label": "Cost ($)",
+                    "label": "Cost",
                     "data": costs,
                     "borderColor": self.COLORS['primary'],
                     "backgroundColor": 'rgba(60, 141, 188, 0.1)',
@@ -290,7 +290,7 @@ class ChartDataBuilder:
                     "position": "left",
                     "title": {
                         "display": True,
-                        "text": "Cost ($)"
+                        "text": "Cost"
                     }
                 },
                 "y-resources": {

@@ -136,6 +136,27 @@ async def get_all_users(user: dict = Depends(authenticate_http_user)):
     return await authenticator.get_all_users()
 
 
+@router.post("/api/v1/org/users/set-name")
+@permissions(["org_user_roles_edit"])
+@audited("change_user_name", category=Category.USERS_ROLES, severity=Severity.INFO, target_type="user",
+         org_level=True, target="data.username")
+async def set_user_name(
+    data: Models.SetUserNameRequest,
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: [])
+):
+    """Set a user's display name (an empty one clears it). Users who sign in with SSO get
+    the name their identity provider sends, when it sends one, at each sign-in."""
+    from app.managers.user_manager import clean_display_name
+    exists, _ = await project_manager.user_exists(data.username)
+    if not exists:
+        raise HTTPException(status_code=404, detail="User not found")
+    name = clean_display_name(data.display_name)
+    await db_manager.db["users"].update_one({"username": data.username}, {"$set": {"display_name": name}})
+    audit.note(display_name=name or "(cleared)")
+    return {"message": "Name saved", "display_name": name}
+
+
 @router.post("/api/v1/org/users/deactivate")
 @permissions(["org_admin"])
 @audited("deactivate_user", category=Category.USERS_ROLES, severity=Severity.WARNING, target_type="user",

@@ -42,6 +42,9 @@ $(function () {
                     } else {
                         $('#auth-type').text('N/A');
                     }
+                    Qubiva.coverage.render($('#account-coverage'), {
+                        project: projectName, cloud_platform: cloudPlatformType, account: accountId,
+                        exclusions: response.coverage_exclusions || {}, onChange: fetchCloudAccountDetails });
                 } else {
                     console.error('Empty response received');
                     setErrorState();

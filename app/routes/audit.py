@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from app.audit_events import Category, Outcome, Severity
 from app.audit_logger import CATEGORY_LABELS, SEVERITIES, build_selector, retention_days, time_range
 from app.auth_helpers import authenticate_http_user
+from app.pages import NavGroup, page
 from app.decorators import permissions
 from app.deps import audit_logger, db_manager, rbac, templates
 
@@ -195,6 +196,7 @@ def _cell(value) -> str:
 
 
 @router.get("/dashboard/audit-log")
+@page("Audit Log", NavGroup.GOVERNANCE, "fas fa-clipboard-list", anywhere=["project_audit_view"], keywords=("events", "history", "who", "changes", "activity"))
 @permissions([])
 async def dashboard_audit_log(
     request: Request,

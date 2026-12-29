@@ -568,6 +568,26 @@ input[disabled], .form-control[disabled] {
     pointer-events: none;
 }
 
+/* Keyboard hints: dark grey, not the theme's black */
+kbd { background-color: #57606a; color: #fff; }
+
+/* Top-level sidebar sections (Governance, Administration) */
+.nav-sidebar > .nav-divider {
+    border-top: 1px solid #ccc;
+    margin: 6px 8px;
+    padding: 0;
+    pointer-events: none;
+}
+.nav-sidebar > .nav-header {
+    color: #888;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 6px 12px 2px;
+    pointer-events: none;
+}
+.sidebar-collapse .main-sidebar:not(:hover) .nav-sidebar > .nav-header { display: none; }
+
 /* Project sub-menu section labels */
 .nav-treeview .nav-header {
     color: #888;
@@ -577,4 +597,52 @@ input[disabled], .form-control[disabled] {
     padding: 8px 8px 2px 16px;
     margin-top: 4px;
     pointer-events: none;
+}
+
+/* Actions: a small pill, the same family as the Ctrl K key; fills with the theme blue
+   on hover (of the button, or of the row it opens) */
+.home-action, .home-row .go, .home-card .card-header .btn-tool {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap;
+  font-size: 12px; font-weight: 600; line-height: 1; color: #24292f;
+  background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 4px; padding: 5px 10px;
+  transition: background-color .12s, border-color .12s, color .12s;
+}
+.home-action i, .home-row .go i { font-size: 10px; color: #57606a; transition: color .12s; }
+.home-action:hover, a.home-row:hover .go, .home-card .card-header .btn-tool:hover {
+  background: #0078d4; border-color: #0078d4; color: #fff; text-decoration: none;
+}
+.home-action:hover i, a.home-row:hover .go i { color: #fff; }
+.home-action:focus-visible, .home-card .card-header .btn-tool:focus-visible { outline: 2px solid #0078d4; outline-offset: 2px; }
+.home-action:disabled, .home-action:disabled:hover { opacity: .45; cursor: default; background: #f6f8fa; border-color: #d0d7de; color: #24292f; }
+
+
+/* Chevron that opens a row (project page accounts, account page findings) */
+.pp-expand {
+  width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  border: 1px solid #d0d7de; border-radius: 4px; background: #f6f8fa; color: #57606a; transition: background-color .12s, color .12s;
+}
+.pp-expand:hover { background: #0078d4; border-color: #0078d4; color: #fff; }
+.pp-expand i { transition: transform .15s; }
+.pp-expand[aria-expanded="true"] i { transform: rotate(90deg); }
+
+/* Coverage checks (utils/coverage.js): account page and project page. One line per check:
+   a switch labelled with what it does; when off, who turned it off. */
+.cov-list { border: 1px solid #eaeef2; border-radius: 4px; background: #fff; }
+.cov-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px;
+            padding: 8px 12px; border-bottom: 1px solid #eaeef2; }
+.cov-item:last-child { border-bottom: 0; }
+.cov-switch { margin: 0; min-height: 1.25rem; }
+.cov-switch .custom-control-label { cursor: pointer; color: #252423; line-height: 1.5rem; }   /* centred on the switch */
+.cov-item.off .custom-control-label, .cov-item.off .cov-read { color: #57606a; }
+.cov-read { display: inline-flex; align-items: center; gap: 10px; color: #252423; }
+.cov-icon { font-size: 18px; color: #0078d4; }
+.cov-item.off .cov-icon { color: #8c959f; }
+.cov-who { color: #6e7781; font-size: 12px; }
+.cov-help { margin-top: 6px; color: #6e7781; font-size: 12px; }
+@media (max-width: 575.98px) { .cov-who { flex-basis: 100%; padding-left: 2.25rem; } }   /* under the sentence */
+
+/* Phones: a long username shortens with … instead of pushing the top bar off screen */
+@media (max-width: 575.98px) {
+  .logout-pill__user { display: inline-block; max-width: 28vw; overflow: hidden; text-overflow: ellipsis;
+                       white-space: nowrap; vertical-align: middle; }
 }

@@ -167,26 +167,22 @@ def _cost_fields(summary: dict) -> dict:
     reason = summary.get("cost_status")
     return {
         "total_cost": None if reason else summary.get("total_cost", 0),
-        "currency": summary.get("currency", "USD"),
+        # the billing currency is not collected; amounts are in the account's own billing currency
+        "currency": None,
         "cost_status": reason,
         **({"cost_unavailable_reason": reason} if reason else {}),
     }
 
 
-def _insights(done: list, with_cost: list):
+def _insights(done: list):
     """Trends and anomalies. Cost ones use only discoveries with cost data; resource ones use all."""
     if len(done) < 2:
         return None
-    from app.discovery_analyzer import DiscoveryAnalyzer
-    everything = DiscoveryAnalyzer(done).get_insights()
-    costed = DiscoveryAnalyzer(with_cost).get_insights() if len(with_cost) >= 2 else {}
-    trends = dict(everything.get("trends") or {})
-    trends["cost"] = (costed.get("trends") or {}).get("cost")
-    anomalies = dict(everything.get("anomalies") or {})
-    anomalies["cost_anomalies"] = (costed.get("anomalies") or {}).get("cost_anomalies", [])
-    out = {"trends": trends, "anomalies": anomalies}
-    if len(with_cost) == len(done):
-        out["recommendations"] = everything.get("recommendations")
+    from app.discovery_analyzer import account_insights
+    found = account_insights(done)
+    out = {"trends": found["trends"], "anomalies": found["anomalies"]}
+    if "recommendations" in found:
+        out["recommendations"] = found["recommendations"]
     return out
 
 
@@ -223,7 +219,7 @@ async def _get_costs(ctx: ToolContext, args: dict):
         "by_service": None if fields["total_cost"] is None else summary.get("by_service_cost", {}),
         "trend": trend,
         "trend_excluded": len(done) - len(with_cost) or None,
-        "insights": _insights(done, with_cost),
+        "insights": _insights(done),
         "note": STALE_NOTE,
         "url": ctx.link(account_path(project, acct)),
     }

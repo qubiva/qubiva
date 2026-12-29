@@ -270,56 +270,25 @@ function renderBenchmarkResults(data) {
 }
 
 function renderSummaryStats(summary) {
-    $('#benchmark-summary').empty();
-
-    // Set flexbox styling for even distribution
-    $('#benchmark-summary').css({
-        'display': 'flex',
-        'gap': '10px',
-        'flex-wrap': 'wrap'
-    });
-
-    // Compliance Score Card
-    const scoreClass = summary.compliance_score >= 80 ? 'success' :
-                      summary.compliance_score >= 50 ? 'warning' : 'danger';
-
-    $('#benchmark-summary').append(`
-        <div style="flex: 1; min-width: 150px;">
-            <div class="small-box bg-${scoreClass}">
-                <div class="inner">
-                    <h3>${summary.compliance_score}%</h3>
-                    <p>Compliance Score</p>
-                </div>
-                <div class="icon">
-                    <i class="fas fa-chart-pie"></i>
-                </div>
-            </div>
-        </div>
-    `);
-
-    // Status breakdown cards
-    const statuses = [
-        { key: 'alarm', label: 'Failed', icon: 'exclamation-triangle', color: 'danger' },
-        { key: 'ok', label: 'Passed', icon: 'check-circle', color: 'success' },
-        { key: 'error', label: 'Errors', icon: 'times-circle', color: 'warning' },
-        { key: 'skip', label: 'Skipped', icon: 'forward', color: 'secondary' }
-    ];
-
-    statuses.forEach(status => {
-        $('#benchmark-summary').append(`
-            <div style="flex: 1; min-width: 150px;">
-                <div class="small-box bg-${status.color}">
-                    <div class="inner">
-                        <h3>${summary[status.key]}</h3>
-                        <p>${status.label}</p>
-                    </div>
-                    <div class="icon">
-                        <i class="fas fa-${status.icon}"></i>
-                    </div>
-                </div>
-            </div>
-        `);
-    });
+    // Neutral tiles, as on the Dashboard: only problem numbers are coloured. The score is
+    // passed out of what could be evaluated; checks that errored count separately.
+    const n = function (k) { return Number(summary[k] || 0); };
+    const score = summary.compliance_score;
+    const tile = function (icon, head, main, line, cls) {
+        return '<div class="home-tile"><div class="tile-head"><i class="fas fa-' + icon + '"></i>' + head + '</div>' +
+            '<div class="tile-main' + (cls ? ' ' + cls : '') + '">' + main + '</div>' +
+            '<span class="tile-line muted">' + line + '</span></div>';
+    };
+    const evaluated = n('ok') + n('alarm');
+    $('#benchmark-summary').attr('class', 'home-tiles').attr('data-count', '5').removeAttr('style').html(
+        tile('chart-pie', 'Score', score == null ? 'No score' : score + '%',
+             score == null ? 'nothing could be evaluated' : 'passed, of ' + evaluated.toLocaleString() + ' evaluated') +
+        tile('times-circle', 'Failed', n('alarm').toLocaleString(), 'checks that found a problem', n('alarm') ? 'disc-bad' : '') +
+        tile('check-circle', 'Passed', n('ok').toLocaleString(), 'checks with no problem') +
+        tile('exclamation-triangle', 'Couldn’t evaluate', n('error').toLocaleString(), 'not counted in the score',
+             n('error') ? 'disc-warn' : '') +
+        tile('forward', 'Skipped', n('skip').toLocaleString(), 'not applicable here')
+    );
 }
 
 function prepareControlsData(data) {

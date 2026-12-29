@@ -49,6 +49,18 @@ def _signed_in(request: Request, user: dict, claims: dict) -> dict:
     }
 
 
+async def _for_page(request: Request, signed_in: dict) -> dict:
+    """On dashboard pages, also work out the permissions this user holds anywhere (org-wide
+    or in any project) for the page templates. API calls skip this."""
+    if request.url.path.startswith("/dashboard"):
+        try:
+            from app.access import anywhere_permissions
+            request.state.anywhere_permissions = await anywhere_permissions(signed_in)
+        except Exception as e:
+            logger.warning("Could not work out page permissions: %s", e)
+    return signed_in
+
+
 async def authenticate_http_user(
     request: Request, session_token: str = Cookie(None, include_in_schema=False)
 ):
@@ -68,13 +80,13 @@ async def authenticate_http_user(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or expired token",
             )
-        return _signed_in(request, user, claims)
+        return await _for_page(request, _signed_in(request, user, claims))
 
     # Handle cookie-based auth for web requests
     if session_token:
         user, claims = await authenticator.authenticate_token(session_token)
         if user:
-            return _signed_in(request, user, claims)
+            return await _for_page(request, _signed_in(request, user, claims))
 
     # If we reach here, authentication failed
     # For AJAX requests

@@ -13,6 +13,10 @@ class ConfigManager:
     _instance = None
     _config: Dict[str, Any] = {}
     _on_change_callbacks: List[Callable] = []
+    # the layers under the effective config (app/app_settings.py shows where a value comes from)
+    _defaults: Dict[str, Any] = {}
+    _helm: Dict[str, Any] = {}
+    _saved_settings: Dict[str, Any] = {}
 
     # Config file path - mount as ConfigMap volume in Kubernetes
     CONFIG_FILE_PATH = os.getenv("APP_CONFIG_PATH", "/app/config/app_config.json")
@@ -105,6 +109,19 @@ class ConfigManager:
                         f"No configuration found at {config_path} or {default_path}"
                     )
                 return False
+
+            # Values org admins saved in the app (Settings > App Settings) come last
+            # (app/app_settings.py); without the database, Helm's values stand.
+            self.__class__._defaults = default_config or {}
+            self.__class__._helm = config_data or {}
+            try:
+                from app import app_settings
+                from app.deps import db_manager
+                saved = await app_settings.load_saved(db_manager.db)
+                merged_config = app_settings.apply(deepcopy(merged_config), saved)
+                self.__class__._saved_settings = saved
+            except Exception as e:
+                logger.warning("Could not apply saved app settings: %s", e)
 
             # Detect which top-level keys changed
             old_config = self.__class__._config

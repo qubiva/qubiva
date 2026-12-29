@@ -105,6 +105,18 @@ runnerPools:
 mcp:
   enabled: true
 
+# -- Home: when a cloud account's inventory counts as current. An account with a
+# discovery schedule is current while its last good discovery is within the schedule's
+# interval (plus an hour); one without a schedule, while it is younger than freshDays.
+inventory:
+  freshDays: 7
+
+# -- App settings org admins can change in Qubiva (Settings > App Settings) override the
+# values here. List settings to lock to what Helm says (they show read-only in the app),
+# e.g. for GitOps: ["runner_pools.iac.pool_size", "approval_gate.timeout_hours"].
+settings:
+  locked: []
+
 cloudAnalyst:
   llm:
     provider: ""

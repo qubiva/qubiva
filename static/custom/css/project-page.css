@@ -1,0 +1,58 @@
+/* Project page: title row, and the accounts / workspaces tables (grid rows, so every
+   column lines up and the rows stack on phones). Cards and type follow home.css. */
+.pp-head-right { display: flex; align-items: center; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.pp-roles { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.pp-roles-label { color: #6e7781; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-right: 2px; line-height: 1; }
+.pp-role {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; line-height: 1;
+  color: #0550ae; background: #ddf4ff; border: 1px solid #b6e3ff; border-radius: 10px; padding: 4px 9px;
+}
+.pp-role i { font-size: 10px; }
+.pp-role.none { color: #57606a; background: #f6f8fa; border-color: #d0d7de; }
+.pp-more { position: relative; display: inline-flex; }
+button.pp-role.more { cursor: pointer; color: #57606a; background: #f6f8fa; border-color: #d0d7de; }
+button.pp-role.more:hover { color: #fff; background: #0078d4; border-color: #0078d4; }
+.pp-more-menu {
+  position: absolute; left: 0; top: calc(100% + 4px); z-index: 1050; min-width: 200px; max-width: calc(100vw - 32px);
+  background: #fff; border: 1px solid #d0d7de; border-radius: 4px; box-shadow: 0 6px 18px rgba(0, 0, 0, .12); padding: 4px 0;
+}
+.pp-more-menu[hidden] { display: none; }
+.pp-more-item { display: flex; align-items: center; gap: 8px; padding: 5px 12px; color: #252423; white-space: nowrap; }
+.pp-more-item i { color: #0550ae; font-size: 11px; }
+.pp-sub { color: #605e5c; margin: -12px 0 4px; }
+
+.pp-row { display: grid; gap: 4px 14px; align-items: center; padding: 8px 14px; border-bottom: 1px solid #eaeef2; min-width: 0; }
+.pp-row:last-child { border-bottom: 0; }
+/* fixed last column (the expand chevron): the header row and the account rows share every column */
+.pp-row.acc { grid-template-columns: minmax(0, 1.4fr) 60px repeat(4, minmax(0, 1fr)) 32px; }
+.pp-row.acc-basic { grid-template-columns: minmax(0, 1fr) 80px; }
+.pp-row.ws { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)) 70px; }
+.pp-row.ws-basic { grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)) 70px; }
+.pp-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-head { background: #f6f8fa; font-size: 11px; font-weight: 700; color: #6e7781; text-transform: uppercase; letter-spacing: .04em;
+           padding-top: 6px; padding-bottom: 6px; }
+.pp-name { font-weight: 600; color: #252423; }
+.pp-cloud { color: #57606a; font-size: 12px; }
+.pp-link, .pp-link:hover { color: inherit; text-decoration: none; }
+.pp-link:hover .pp-cell { text-decoration: underline; }
+.pp-cell i { width: 16px; margin-right: 5px; text-align: center; }
+.pp-cell.ok i { color: #2f855a; }
+.pp-cell.warn { color: #9a6215; } .pp-cell.warn i { color: #b7791f; }
+.pp-cell.bad { color: #c53030; font-weight: 600; }
+.pp-cell.muted { color: #6e7781; } .pp-cell.muted i { color: #8c959f; }
+.pp-cell.wait { color: #0550ae; } .pp-cell.wait i { color: #0550ae; }
+.pp-acts { display: flex; justify-content: flex-end; overflow: visible; }
+.pp-needs-row { padding: 10px 14px 12px 28px; background: #f6f8fa; border-bottom: 1px solid #eaeef2; }
+
+@media (max-width: 991.98px) {
+  .pp-head { display: none; }
+  .pp-row.acc, .pp-row.ws, .pp-row.acc-basic, .pp-row.ws-basic { grid-template-columns: 1fr 1fr; }
+  .pp-row .pp-name { grid-column: 1 / -1; }
+  .pp-row [data-label]::before { content: attr(data-label) ": "; color: #6e7781; font-size: 11px; }
+  .pp-row > * { white-space: normal; }
+}
+@media (max-width: 575.98px) {
+  .pp-row.acc, .pp-row.ws, .pp-row.acc-basic, .pp-row.ws-basic { grid-template-columns: 1fr; }
+  .pp-head-right { margin: -10px 0 10px; }
+  .pp-sub { margin: 0 0 4px; }
+}

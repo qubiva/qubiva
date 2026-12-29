@@ -275,7 +275,6 @@ class DiscoveryDashboard:
             "summary": {
                 "total_resources": total_resources,
                 "total_cost": round(total_cost, 2),
-                "currency": "USD",
                 "by_type": resource_summary,
                 "by_region": resources_by_region,
                 "by_service_cost": cost_by_service,

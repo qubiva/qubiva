@@ -20,6 +20,7 @@
     "analyst_conversations": "analyst_conversations",
     "ai_gateway_credentials": "ai_gateway_credentials",
     "ai_gateway_model_bindings": "ai_gateway_model_bindings",
-    "audit_outbox": "audit_outbox"
+    "audit_outbox": "audit_outbox",
+    "user_home": "user_home"
   }
 }

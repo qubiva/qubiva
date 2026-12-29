@@ -6,6 +6,7 @@ from datetime import datetime
 from onelogin.saml2.auth import OneLogin_Saml2_Auth
 import os
 from app.app_config_manager import ConfigManager
+from app import saml_attributes
 
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
@@ -152,7 +153,8 @@ class SSOManager:
             user_data = {
                 'email': email,
                 'saml_groups': saml_groups,
-                'name_id': name_id
+                'name_id': name_id,
+                'display_name': self._extract_name_from_saml(attributes, sso_config),
             }
 
             logger.info(f"SSO login successful for user: {email}")
@@ -161,6 +163,14 @@ class SSOManager:
         except Exception as e:
             logger.error(f"Failed to process SAML response: {str(e)}")
             return False, f"SAML processing failed: {str(e)}", None
+
+    def _extract_name_from_saml(self, attributes: Dict, sso_config: Dict) -> str:
+        """The person's name, if the identity provider sends one (see app.saml_attributes)."""
+        try:
+            return saml_attributes.display_name(attributes, sso_config)
+        except Exception as e:
+            logger.debug(f"No name in the SAML response: {e}")
+            return ''
 
     def _extract_email_from_saml(self, attributes: Dict, name_id: str, sso_config: Dict) -> Optional[str]:
         """
@@ -276,15 +286,7 @@ class SSOManager:
 
     def _extract_attribute(self, attributes: Dict, attribute_name: str, default: str = None) -> Optional[str]:
         """Extract single attribute value from SAML attributes."""
-        if not attribute_name or not attributes:
-            return default
-
-        attr_value = attributes.get(attribute_name, [])
-        if isinstance(attr_value, list) and len(attr_value) > 0:
-            return attr_value[0]
-        elif isinstance(attr_value, str):
-            return attr_value
-        return default
+        return saml_attributes.first_value(attributes, attribute_name, default)
 
     def _extract_attribute_list(self, attributes: Dict, attribute_name: str) -> list:
         """Extract list of values from SAML attributes."""

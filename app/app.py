@@ -36,6 +36,8 @@ from app.deps import (
 # Import all route modules
 from app.routes import (
     health,
+    home,
+    app_settings,
     internal,
     stats,
     auth_routes,
@@ -179,6 +181,8 @@ async def recover_orphaned_requests():
 async def lifespan(app: FastAPI):
     _db_manager = MongoDBManager()
     await _db_manager.initialize_collections()
+    from app.indexes import ensure_indexes
+    await ensure_indexes(_db_manager.db)
 
     # Recover orphaned requests from previous container instance
     await recover_orphaned_requests()
@@ -397,7 +401,9 @@ app = FastAPI(
 
 # A write request to a route with no audit declaration is still recorded (app/auditing.py).
 from app.auditing import AuditSafetyNet  # noqa: E402
+from app.recent import RecentPages  # noqa: E402
 app.add_middleware(AuditSafetyNet)
+app.add_middleware(RecentPages)
 
 
 # ---------------------------------------------------------------------------
@@ -497,6 +503,8 @@ app.include_router(project_tokens.router)
 app.include_router(run_actions.router)
 app.include_router(mcp.router)
 app.include_router(audit.router)
+app.include_router(home.router)
+app.include_router(app_settings.router)
 
 
 if __name__ == "__main__":
