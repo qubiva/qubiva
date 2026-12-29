@@ -376,7 +376,6 @@ class CloudAccountManager(ManagerBase):
                 for key, encrypted_value in cloud_account['secrets'].items():
                     cloud_account['secrets'][key] = self.decrypt_data(encrypted_value)
 
-            logger.debug(cloud_account)
             return True, cloud_account
         except Exception as e:
             logger.error(f"Failed to get cloud account details for project '{project_name}', account '{account_id}': {str(e)}")

@@ -15,6 +15,7 @@ from app.deps import (
     rbac,
 )
 from app.models import Models
+from app.redact import keep_existing_secrets, redact
 from app.auth_helpers import authenticate_http_user
 from app.decorators import permissions
 
@@ -142,7 +143,7 @@ async def get_project(
     success, project_details = await project_manager.get_project_details(project_name)
     if not success:
         raise HTTPException(status_code=404, detail=project_details)
-    return project_details
+    return redact(project_details)
 
 
 @router.get("/api/v1/projects/{project_name}/members")
@@ -189,12 +190,14 @@ async def edit_project(
     found, before = await project_manager.get_project_details(project_name)  # secrets decrypted, in memory only
     before = before if found and isinstance(before, dict) else {}
     new_members = [member.dict() for member in update_data.members] if update_data.members else None
+    # The page never receives stored secrets (app/redact.py): a secret left empty keeps its value.
+    new_secrets = keep_existing_secrets(update_data.secrets, before.get("secrets"))
     success, response = await project_manager.update_project(
         project_name,
         new_description=update_data.description,
         new_members=new_members,
         new_variables=update_data.variables,
-        new_secrets=update_data.secrets,
+        new_secrets=new_secrets,
         acting_user=username,
     )
     if success:
@@ -206,8 +209,8 @@ async def edit_project(
         if update_data.variables is not None:
             for name, change in value_changes(before.get("variables"), update_data.variables):
                 audit.add(name, event="change_project_variable", change=change, changes=[change])
-        if update_data.secrets is not None:
-            for name, change in value_changes(before.get("secrets"), update_data.secrets):
+        if new_secrets is not None:
+            for name, change in value_changes(before.get("secrets"), new_secrets):
                 audit.add(name, event="change_project_secret", change=change, changes=[change])  # never the value
         return {"message": response}
     else:
