@@ -163,6 +163,9 @@ release_version = os.getenv("RELEASE_VERSION", "local-dev")
 templates.env.globals["release_version"] = release_version
 templates.env.globals["app_banner_message"] = os.getenv("APP_BANNER_MESSAGE", "")
 
+from app.pages import NavGroup  # noqa: E402
+templates.env.globals["nav_groups"] = {g.key: g.label for g in NavGroup}  # sidebar section headers
+
 
 # ---------------------------------------------------------------------------
 # Dependency injection functions

@@ -16,6 +16,7 @@ from app.deps import (
     templates,
 )
 from app.auth_helpers import authenticate_http_user
+from app.pages import NavGroup, page
 from app.decorators import permissions, validate_resource
 
 _ENGINE_LABELS = {"tofu": "OpenTofu", "terraform": "Terraform"}
@@ -36,6 +37,7 @@ router = APIRouter()
 
 
 @router.get("/dashboard")
+@page("Home", NavGroup.MAIN, "fas fa-tachometer-alt", keywords=("dashboard", "start"))
 @permissions([])
 async def dashboard_home(
     request: Request,
@@ -49,6 +51,7 @@ async def dashboard_home(
 
 
 @router.get("/dashboard/ai-governance")
+@page("AI Governance", NavGroup.GOVERNANCE, "fas fa-microchip", keywords=("models", "llm", "spend"))
 @permissions(["org_admin"])
 async def dashboard_ai_governance(
     request: Request,
@@ -62,6 +65,7 @@ async def dashboard_ai_governance(
 
 
 @router.get("/dashboard/api-tokens")
+@page("API Tokens", NavGroup.ADMINISTRATION, "fas fa-key", keywords=("token", "api key", "key", "personal access token"))
 @permissions([])
 async def dashboard_api_tokens(
     request: Request,
@@ -79,6 +83,7 @@ async def dashboard_api_tokens(
 
 
 @router.get("/dashboard/projects")
+@page("Your Projects", NavGroup.MAIN, "fas fa-project-diagram", keywords=("projects", "my projects", "cloud projects"))
 @permissions([])
 async def dashboard_projects(
     request: Request,
@@ -96,6 +101,7 @@ async def dashboard_projects(
 
 
 @router.get("/dashboard/projects/create")
+@page("Create Cloud Project", NavGroup.MAIN, "fas fa-plus-square", keywords=("new project",))
 @permissions(["org_project_create"])
 async def dashboard_create_project(
     request: Request,
@@ -113,6 +119,7 @@ async def dashboard_create_project(
 
 
 @router.get("/dashboard/add-users")
+@page("New Users", NavGroup.ADMINISTRATION, "fas fa-user-plus", keywords=("add user", "invite", "people"))
 @permissions(["org_user_add"])
 async def dashboard_create_users(
     request: Request,
@@ -130,6 +137,7 @@ async def dashboard_create_users(
 
 
 @router.get("/dashboard/manage-org-policy")
+@page("Manage Org Policy", NavGroup.ADMINISTRATION, "fas fa-shield-alt", needs=["org_admin"], keywords=("policy", "guardrails"))
 @permissions([])
 async def dashboard_manage_org_policy(
     request: Request,
@@ -147,6 +155,7 @@ async def dashboard_manage_org_policy(
 
 
 @router.get("/dashboard/manage-github-app")
+@page("GitHub App Registration", NavGroup.ADMINISTRATION, "fab fa-github", keywords=("github",))
 @permissions(["org_admin"])
 async def dashboard_manage_github_app(
     request: Request,
@@ -164,6 +173,7 @@ async def dashboard_manage_github_app(
 
 
 @router.get("/dashboard/manage-users")
+@page("Manage Users", NavGroup.ADMINISTRATION, "fas fa-users", keywords=("users", "people", "roles", "permissions", "rbac"))
 @permissions(["org_user_roles_edit"])
 async def dashboard_manage_users(
     request: Request,
@@ -181,6 +191,7 @@ async def dashboard_manage_users(
 
 
 @router.get("/dashboard/manage-sso")
+@page("Manage Single Sign-On", NavGroup.ADMINISTRATION, "fas fa-sign-in-alt", keywords=("sso", "oidc", "saml"))
 @permissions(["org_admin"])
 async def dashboard_manage_sso(
     request: Request,
@@ -198,6 +209,7 @@ async def dashboard_manage_sso(
 
 
 @router.get("/dashboard/mcp-server")
+@page("MCP Server", NavGroup.ADMINISTRATION, "fas fa-plug", keywords=("mcp",))
 @permissions(["org_admin"])
 async def dashboard_mcp_server(
     request: Request,
@@ -211,6 +223,7 @@ async def dashboard_mcp_server(
 
 
 @router.get("/dashboard/projects/{project_name}/edit")
+@page("Edit Project", NavGroup.PROJECT, "fas fa-edit", keywords=("members", "people", "roles", "permissions"))
 @validate_resource()
 @permissions(["project_edit"])
 async def dashboard_edit_project(
@@ -234,6 +247,7 @@ async def dashboard_edit_project(
 
 
 @router.get("/dashboard/projects/{project_name}")
+@page("Project overview", NavGroup.PROJECT, "fas fa-eye", keywords=("project",))
 @validate_resource()
 @permissions(["project_get"])
 async def dashboard_project_details(
@@ -253,6 +267,7 @@ async def dashboard_project_details(
 
 
 @router.get("/dashboard/projects/{project_name}/cloud_accounts")
+@page("Cloud Accounts", NavGroup.PROJECT, "fas fa-cloud", keywords=("accounts", "aws", "azure", "gcp", "subscription", "aws account", "azure subscription", "gcp project", "inventory", "resources"))
 @validate_resource()
 @permissions(["project_get"])
 async def dashboard_project_cloud_accounts(
@@ -276,6 +291,7 @@ async def dashboard_project_cloud_accounts(
 
 
 @router.get("/dashboard/projects/{project_name}/git_repos")
+@page("Git Repositories", NavGroup.PROJECT, "fab fa-github", keywords=("repos", "git"))
 @validate_resource()
 @permissions(["project_get"])
 async def dashboard_project_git_repos(
@@ -299,6 +315,7 @@ async def dashboard_project_git_repos(
 
 
 @router.get("/dashboard/projects/{project_name}/cloud_accounts/create")
+@page("Add Cloud Account", NavGroup.PROJECT, "fas fa-plus", keywords=("connect", "aws account", "azure subscription", "gcp project", "onboard"))
 @validate_resource()
 @permissions(["project_cloud_account_create"])
 async def dashboard_create_cloud_account(
@@ -466,6 +483,7 @@ async def scheduled_query_execution_logs(
 
 
 @router.get("/dashboard/projects/{project_name}/git_repos/add")
+@page("Link Repository", NavGroup.PROJECT, "fas fa-plus", keywords=("repo", "git"))
 @validate_resource(check_only_project=True)
 @permissions(["project_git_repo_add"])
 async def dashboard_add_github_repo(
@@ -515,6 +533,7 @@ async def dashboard_view_github_repo(
 
 
 @router.get("/dashboard/projects/{project_name}/workspaces")
+@page("Workspaces", NavGroup.PROJECT, "fas fa-cube", keywords=("terraform", "tofu", "opentofu", "iac", "infrastructure", "plan", "apply", "runs"))
 @validate_resource()
 @permissions(["project_get"])
 async def dashboard_workspaces(
@@ -539,6 +558,7 @@ async def dashboard_workspaces(
 
 
 @router.get("/dashboard/projects/{project_name}/workspaces/create")
+@page("Create Workspace", NavGroup.PROJECT, "fas fa-plus", keywords=("new workspace", "terraform", "tofu", "iac"))
 @validate_resource(check_only_project=True)
 @permissions(["project_workspace_create"])
 async def dashboard_create_workspace(
@@ -629,6 +649,7 @@ async def terraform_execution_logs(
 
 
 @router.get("/dashboard/projects/{project_name}/tasks")
+@page("Tasks", NavGroup.PROJECT, "fas fa-tasks", keywords=("todo",))
 @permissions([])
 @validate_resource()
 async def view_tasks(
@@ -709,6 +730,7 @@ async def dashboard_alert_detail(
 
 
 @router.get("/dashboard/projects/{project_name}/credentials")
+@page("Cloud Credentials", NavGroup.PROJECT, "fas fa-key", keywords=("credentials", "secrets", "secret", "key", "access key", "service account", "service principal"))
 @validate_resource()
 @permissions(["project_credential_get"])
 async def dashboard_project_credentials(
@@ -728,6 +750,7 @@ async def dashboard_project_credentials(
 
 
 @router.get("/dashboard/projects/{project_name}/tokens")
+@page("Service Tokens", NavGroup.PROJECT, "fas fa-id-badge", keywords=("token", "ci", "pipeline", "key", "machine"))
 @validate_resource(check_only_project=True)
 @permissions(["project_token_list"])
 async def dashboard_project_tokens(
@@ -748,6 +771,7 @@ async def dashboard_project_tokens(
 
 
 @router.get("/dashboard/projects/{project_name}/credentials/create")
+@page("Add Cloud Credential", NavGroup.PROJECT, "fas fa-plus", keywords=("credential",))
 @validate_resource(check_only_project=True)
 @permissions(["project_credential_create"])
 async def dashboard_create_credential(
@@ -787,6 +811,7 @@ async def dashboard_edit_credential(
 
 
 @router.get("/dashboard/analyst")
+@page("Cloud Analyst", NavGroup.MAIN, "fas fa-robot", keywords=("ai", "ask", "chat"))
 @permissions(["org_analyst_use"])
 async def dashboard_analyst(
     request: Request,

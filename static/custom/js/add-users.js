@@ -73,6 +73,7 @@ function populateRoles(selectElement) {
 function addUserEntry() {
     const userEntry = $(`
         <div class="user-entry d-flex align-items-center mb-3">
+            <input type="text" class="form-control mr-1 user-name" name="display_name[]" placeholder="Name (optional)" maxlength="100" aria-label="Name (optional)" style="min-width: 160px; max-width: 200px; height: 33px; padding: 0.375rem 0.75rem; margin-right: 0.5rem !important; box-sizing: border-box;">
             <input type="email" class="form-control mr-1 user-email" name="username[]" placeholder="User email" required style="min-width: 200px; max-width: 250px; height: 33px; padding: 0.375rem 0.75rem;margin-right: 0.5rem !important; box-sizing: border-box;">
             <select class="form-control select2bs4 user-roles" name="org_roles[]" multiple="multiple" style="min-width: 250px; height: 38px;"></select>
             <button type="button" class="btn btn-link text-danger remove-user" style="padding: 0; margin-left: 10px;">
@@ -127,6 +128,8 @@ function submitUsers() {
         }
 
         const user = { username: email };
+        const name = ($(this).find('.user-name').val() || '').trim();
+        if (name) user.display_name = name;
         if (roles.length > 0) {
             user.org_roles = roles;
         }

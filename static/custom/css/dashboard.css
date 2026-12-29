@@ -568,6 +568,26 @@ input[disabled], .form-control[disabled] {
     pointer-events: none;
 }
 
+/* Keyboard hints: dark grey, not the theme's black */
+kbd { background-color: #57606a; color: #fff; }
+
+/* Top-level sidebar sections (Governance, Administration) */
+.nav-sidebar > .nav-divider {
+    border-top: 1px solid #ccc;
+    margin: 6px 8px;
+    padding: 0;
+    pointer-events: none;
+}
+.nav-sidebar > .nav-header {
+    color: #888;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 6px 12px 2px;
+    pointer-events: none;
+}
+.sidebar-collapse .main-sidebar:not(:hover) .nav-sidebar > .nav-header { display: none; }
+
 /* Project sub-menu section labels */
 .nav-treeview .nav-header {
     color: #888;

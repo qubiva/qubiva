@@ -15,6 +15,7 @@ from fastapi.responses import RedirectResponse
 from app.audit_events import Category, Event, Severity
 from app.auditing import audit, audited
 from app.deps import (
+    db_manager,
     project_manager,
     sso_manager,
     templates,
@@ -459,6 +460,14 @@ async def handle_sso_callback(request: Request, response: Response):
                     },
                     status_code=500
                 )
+
+        # The identity provider is the source of the person's name, when it sends one
+        if user_data.get('display_name'):
+            try:
+                await db_manager.db['users'].update_one(
+                    {'username': email}, {'$set': {'display_name': user_data['display_name']}})
+            except Exception as e:
+                logger.warning(f"Could not save the name for {email}: {e}")
 
         # Create session token
         session_token = await sso_manager.create_sso_session(email)

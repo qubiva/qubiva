@@ -11,6 +11,14 @@ from app.managers.base import ManagerBase
 logger = logging.getLogger('uvicorn.error')
 
 
+def clean_display_name(value) -> str:
+    """A display name as people typed it or the identity provider sent it: one line,
+    no control characters, at most 100 characters. Empty means none."""
+    text = " ".join(str(value or "").split())
+    text = "".join(c for c in text if c.isprintable())
+    return text[:100].strip()
+
+
 class UserManager(ManagerBase):
     def __init__(self, db_manager, kms_manager, email_service, rbac):
         super().__init__(db_manager, kms_manager)
@@ -77,6 +85,9 @@ class UserManager(ManagerBase):
                     'org_roles': user.get('org_roles', []),
                     **self._audit_create(acting_user),
                 }
+                name = clean_display_name(user.get('display_name'))
+                if name:
+                    user_data['display_name'] = name
 
                 await self.db_manager.insert_document('users', user_data)
                 logger.info(f"User '{username}' created successfully.")

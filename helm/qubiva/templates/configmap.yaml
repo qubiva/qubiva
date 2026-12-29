@@ -21,6 +21,9 @@ data:
       "mcp": {
         "enabled": {{ .Values.mcp.enabled }}
       },
+      "inventory": {
+        "fresh_days": {{ (.Values.inventory | default dict).freshDays | default 7 }}
+      },
       {{- if .Values.cloudAnalyst.llm.provider }}
       "cloud_analyst": {
         "llm": {

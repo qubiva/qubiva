@@ -30,6 +30,7 @@
     <link rel="stylesheet" href="{{ static_content_url }}/static/dist/css/adminlte.min.css">
     <link rel="stylesheet" href="{{ static_content_url }}/static/plugins/sweetalert2-theme-bootstrap-4/bootstrap-4.min.css">
     <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/dashboard.css">
+    <link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/command-palette.css?v=4">
     <script>
         let activeRequests = 0; // Tracks concurrent requests
         let dimmerTimeout;      // Timeout for delaying hide
@@ -214,6 +215,14 @@
                 <li class="nav-item">
                     <a class="nav-link" data-widget="pushmenu" href="#" role="button"><i class="fas fa-bars"></i></a>
                 </li>
+                {% block topbar_search %}<!-- a page with its own search box (Home) leaves this out -->
+                <li class="nav-item">
+                    <button type="button" class="qp-trigger" id="qp-trigger" aria-label="Search (Ctrl K)" aria-haspopup="dialog">
+                        <i class="fas fa-search"></i><span class="qp-ph">Search…</span>
+                        <kbd><span class="qp-key-mod">Ctrl</span> K</kbd>
+                    </button>
+                </li>
+                {% endblock %}
             </ul>
             <!-- Right navbar links -->
             <ul class="navbar-nav ml-auto">
@@ -273,7 +282,7 @@
                 <!-- Sidebar user panel (optional) -->
                 <div class="form-inline">
                     <div class="input-group" data-widget="sidebar-search">
-                        <input class="form-control form-control-sidebar" type="search" placeholder="Search" aria-label="Search">
+                        <input class="form-control form-control-sidebar" type="search" placeholder="Filter navigation" aria-label="Filter navigation">
                         <div class="input-group-append">
                             <button class="btn btn-sidebar">
                                 <i class="fas fa-search fa-fw"></i>
@@ -299,41 +308,6 @@
                             </a>
                         </li>
 
-                        <!-- AI Governance -->
-                        <li class="nav-item" data-permission='["org_admin"]'>
-                            <a href="/dashboard/ai-governance" class="nav-link {% if request.url.path.startswith('/dashboard/ai-governance') %}nav-link-active{% endif %}">
-                                <i class="nav-icon fas fa-microchip nav-icon-ai-governance"></i>
-                                <p>AI Governance</p>
-                            </a>
-                        </li>
-
-                        <li class="nav-item menu-open">
-                            <a href="#" class="nav-link {% if request.url.path.startswith('/dashboard/users') %}nav-link-active{% endif %}">
-                                <i class="fas fa-user-friends nav-icon nav-icon-users"></i>
-                                <p>
-                                    Users
-                                    <i class="right fas fa-angle-left"></i>
-                                </p>
-                            </a>
-                            <ul class="nav nav-treeview">
-                                <!-- New Users -->
-                                <li class="nav-item" data-permission='["org_user_add"]'>
-                                    <a href="/dashboard/add-users" class="nav-link {% if request.url.path == '/dashboard/add-users' %}nav-link-active{% endif %}">
-                                        <i class="fas fa-user-plus nav-icon nav-icon-new-user"></i>
-                                        <p>New Users</p>
-                                    </a>
-                                </li>
-                        
-                                <!-- Manage Users -->
-                                <li class="nav-item" data-permission='["org_user_roles_edit"]'>
-                                    <a href="/dashboard/manage-users" class="nav-link {% if request.url.path == '/dashboard/manage-users' %}nav-link-active{% endif %}">
-                                        <i class="fas fa-users nav-icon nav-icon-manage-user"></i>
-                                        <p>Manage Users</p>
-                                    </a>
-                                </li>
-                            </ul>
-                        </li>
-                
                         <!-- Projects -->
                         <li class="nav-item menu-open">
                             <a href="#" class="nav-link {% if request.url.path.startswith('/dashboard/projects/') and not request.url.path.endswith('/create') and not request.url.path.endswith('/edit') %}nav-link-active{% endif %}">
@@ -347,7 +321,7 @@
                                 <li class="nav-item">
                                     <a href="/dashboard/projects" class="nav-link {% if request.url.path == '/dashboard/projects' %}nav-link-active{% endif %}">
                                         <i class="fas fa-eye nav-icon nav-icon-projects"></i>
-                                        <p>My Cloud Projects</p>
+                                        <p>Your Projects</p>
                                     </a>
                                 </li>
                                 <li class="nav-item" data-permission='["org_project_create"]'>
@@ -379,6 +353,14 @@
                                                class="nav-link {% if request.url.path.endswith('/edit') and not '/cloud_accounts/' in request.url.path and not '/workspaces/' in request.url.path %}nav-link-active{% endif %}">
                                                 <i class="fas fa-edit nav-icon nav-icon-projects"></i>
                                                 <p>Edit Project</p>
+                                            </a>
+                                        </li>
+                                        <!-- Tasks -->
+                                        <li class="nav-item">
+                                            <a href="/dashboard/projects/{{ project_name }}/tasks"
+                                               class="nav-link {% if request.url.path.endswith('/tasks') or '/tasks/' in request.url.path %}nav-link-active{% endif %}">
+                                                <i class="fas fa-tasks nav-icon nav-icon-tasks"></i>
+                                                <p>View Tasks</p>
                                             </a>
                                         </li>
 
@@ -420,7 +402,7 @@
                                                 <p>View Cloud Credentials</p>
                                             </a>
                                         </li>
-                                        <li class="nav-item" data-permission='["project_credential_add"]'>
+                                        <li class="nav-item" data-permission='["project_credential_create"]'>
                                             <a href="/dashboard/projects/{{ project_name }}/credentials/create"
                                             class="nav-link {% if request.url.path.endswith('/credentials/create') %}nav-link-active{% endif %}">
                                                 <i class="fas fa-plus nav-icon nav-icon-credentials"></i>
@@ -437,6 +419,14 @@
                                             </a>
                                         </li>
                                         {% endif %}
+                                        <!-- Service Tokens -->
+                                        <li class="nav-item" data-permission='["project_token_list"]'>
+                                            <a href="/dashboard/projects/{{ project_name }}/tokens"
+                                               class="nav-link {% if request.url.path.endswith('/tokens') %}nav-link-active{% endif %}">
+                                                <i class="fas fa-id-badge nav-icon nav-icon-project-tokens"></i>
+                                                <p>Service Tokens</p>
+                                            </a>
+                                        </li>
 
                                         <!-- Cloud Accounts -->
                                         <li class="nav-item nav-divider"></li>
@@ -547,38 +537,57 @@
                                             </ul>
                                         </li>
                                         {% endif %}
-
-                                        <!-- Divider before standalone items -->
-                                        <li class="nav-item nav-divider"></li>
-
-                                        <!-- Tasks -->
-                                        <li class="nav-item">
-                                            <a href="/dashboard/projects/{{ project_name }}/tasks"
-                                               class="nav-link {% if request.url.path.endswith('/tasks') or '/tasks/' in request.url.path %}nav-link-active{% endif %}">
-                                                <i class="fas fa-tasks nav-icon nav-icon-tasks"></i>
-                                                <p>View Tasks</p>
-                                            </a>
-                                        </li>
-
-                                        <!-- Service Tokens -->
-                                        <li class="nav-item" data-permission='["project_token_list"]'>
-                                            <a href="/dashboard/projects/{{ project_name }}/tokens"
-                                               class="nav-link {% if request.url.path.endswith('/tokens') %}nav-link-active{% endif %}">
-                                                <i class="fas fa-id-badge nav-icon nav-icon-project-tokens"></i>
-                                                <p>Service Tokens</p>
-                                            </a>
-                                        </li>
                                     </ul>
                                 </li>
                                 {% endif %}
                             </ul>
                         </li>
+
+                        <!-- Governance -->
+                        <li class="nav-item nav-divider"></li>
+                        <li class="nav-header">{{ nav_groups.governance|upper }}</li>
                         <!-- Audit Log: for whoever may audit somewhere (org admins, admins of a project) -->
                         <li class="nav-item" data-permission-anywhere='["project_audit_view"]'>
                             <a href="/dashboard/audit-log" class="nav-link {% if request.url.path == '/dashboard/audit-log' %}nav-link-active{% endif %}">
                                 <i class="nav-icon fas fa-clipboard-list"></i>
                                 <p>Audit Log</p>
                             </a>
+                        </li>
+                        <!-- AI Governance -->
+                        <li class="nav-item" data-permission='["org_admin"]'>
+                            <a href="/dashboard/ai-governance" class="nav-link {% if request.url.path.startswith('/dashboard/ai-governance') %}nav-link-active{% endif %}">
+                                <i class="nav-icon fas fa-microchip nav-icon-ai-governance"></i>
+                                <p>AI Governance</p>
+                            </a>
+                        </li>
+                        <!-- Administration -->
+                        <li class="nav-item nav-divider"></li>
+                        <li class="nav-header">{{ nav_groups.administration|upper }}</li>
+                        <li class="nav-item menu-open">
+                            <a href="#" class="nav-link {% if request.url.path.startswith('/dashboard/users') %}nav-link-active{% endif %}">
+                                <i class="fas fa-user-friends nav-icon nav-icon-users"></i>
+                                <p>
+                                    Users
+                                    <i class="right fas fa-angle-left"></i>
+                                </p>
+                            </a>
+                            <ul class="nav nav-treeview">
+                                <!-- New Users -->
+                                <li class="nav-item" data-permission='["org_user_add"]'>
+                                    <a href="/dashboard/add-users" class="nav-link {% if request.url.path == '/dashboard/add-users' %}nav-link-active{% endif %}">
+                                        <i class="fas fa-user-plus nav-icon nav-icon-new-user"></i>
+                                        <p>New Users</p>
+                                    </a>
+                                </li>
+                        
+                                <!-- Manage Users -->
+                                <li class="nav-item" data-permission='["org_user_roles_edit"]'>
+                                    <a href="/dashboard/manage-users" class="nav-link {% if request.url.path == '/dashboard/manage-users' %}nav-link-active{% endif %}">
+                                        <i class="fas fa-users nav-icon nav-icon-manage-user"></i>
+                                        <p>Manage Users</p>
+                                    </a>
+                                </li>
+                            </ul>
                         </li>
                         <li class="nav-item menu-open">
                             <a href="#" class="nav-link {% if request.url.path.startswith('/dashboard/settings/') %}nav-link-active{% endif %}">
@@ -638,7 +647,7 @@
                                 </li>
                             </ul>
                         </li>                        
-                    </ul>
+</ul>
                 </nav>              
             </div>
             
@@ -738,6 +747,7 @@
         {% endif %}
 
         <script src="{{ static_content_url }}/static/custom/js/permissions-handler.js?v=4"></script>
+        <script src="{{ static_content_url }}/static/custom/js/command-palette.js?v=3"></script>
         <script src="{{ static_content_url }}/static/custom/js/url_path_display.js"></script>
         <script src="{{ static_content_url }}/static/custom/js/prevent_autofill.js"></script>
     </body>

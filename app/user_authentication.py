@@ -166,7 +166,8 @@ class UserAuthentication:
         """Retrieve a list of user objects with 'username' and 'org_roles' fields."""
         users = await self.db_manager.find_all("users")
         # Return a list of user objects containing 'username' and 'org_roles'
-        return [{"username": user["username"], "org_roles": user.get("org_roles", [])} for user in users if "username" in user]
+        return [{"username": user["username"], "org_roles": user.get("org_roles", []),
+                 "display_name": user.get("display_name") or ""} for user in users if "username" in user]
 
     # API Tokens
     async def create_api_token(

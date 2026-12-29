@@ -11,6 +11,12 @@ class Models:
         username: str = EmailStr
         password: Optional[str] = None
         org_roles: Optional[List[str]] = None
+        display_name: Optional[str] = Field(None, max_length=100, description="The person's name, e.g. for the Home greeting")
+
+    class SetUserNameRequest(BaseModel):
+        """Set (or, with an empty name, clear) a user's display name."""
+        username: str
+        display_name: Optional[str] = Field(None, max_length=100)
 
     class CreateUsersRequest(BaseModel):
         """Model for the create_users request, containing a list of users."""

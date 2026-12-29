@@ -1,57 +1,101 @@
 {% extends "dashboard_base.html" %}
 {% block global_stats_styles %}
 {{ super() }}
-<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/resource-overview.css">
+<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/home.css?v=7">
 {% endblock %}
 
-{% block title %}Projects - Qubiva Dashboard{% endblock %}
+{% block title %}Home - Qubiva Dashboard{% endblock %}
+
+{# Home has its own search box in the middle of the page: no second one in the top bar #}
+{% block topbar_search %}{% endblock %}
 
 {% block content %}
-<div class="resource-overview">
+<div class="container-fluid home">
+  <div class="card-header card-secondary">
     <div class="info-box bg-docs">
-        <span class="info-box-icon"><i class="fas fa-book"></i></span>
-        <div class="info-box-content">
-          <span class="info-box-text">Provides a quick overview of your most recent projects and their resources, such as cloud accounts, workspaces, tasks, and metadata. Use the sidebar for detailed navigation.</span>
+      <span class="info-box-icon"><i class="fas fa-tachometer-alt"></i></span>
+      <div class="info-box-content">
+        <span class="info-box-text">What needs your attention, how current your inventory is, and where you were
+          working.</span>
+      </div>
+    </div>
+    <!-- the page title, with the scope for the whole page opposite it -->
+    <div class="home-titlebar">
+      <h5 class="page-title">Home</h5>
+      <div class="home-scope" id="home-scope"></div>
+    </div>
+  </div>
+
+  <!-- the same search as Ctrl K and the top bar, made prominent here -->
+  <div class="home-search-wrap">
+    <button type="button" class="home-search" id="home-search" aria-haspopup="dialog">
+      <i class="fas fa-search"></i>
+      <span class="ph">Search projects, workspaces, cloud accounts, runs and pages</span>
+      <kbd><span class="qp-key-mod">Ctrl</span> K</kbd>
+    </button>
+  </div>
+
+  <div id="home-loading" class="home-muted p-3"><i class="fas fa-circle-notch fa-spin mr-2"></i>Loading…</div>
+  <div id="home-error" class="alert alert-light border d-none">Home could not be loaded. <a href="#" id="home-retry">Try again</a></div>
+
+  <!-- No projects: nothing else on the page -->
+  <div id="home-no-projects" class="card d-none">
+    <div class="card-body text-center py-5">
+      <i class="fas fa-door-open fa-3x mb-3 home-muted"></i>
+      <h5>You're not in any project yet</h5>
+      <p class="home-muted mb-0">Ask an org admin or a project admin to add you to a project.</p>
+    </div>
+  </div>
+
+  <div id="home-body" class="d-none">
+    <div class="card home-card d-none" id="home-checklist"></div>
+
+    <!-- how current the inventory is: a status line on the page, not another card -->
+    <div class="home-inventory d-none" id="home-coverage" aria-live="polite"></div>
+
+    <div class="card home-card" id="home-attention">
+      <div class="card-header"><h3 class="card-title"><i class="fas fa-exclamation-circle mr-2"></i>Needs attention
+        <span class="home-count" id="home-attention-count"></span></h3></div>
+      <div class="card-body p-0" id="home-attention-list"></div>
+    </div>
+
+    <div class="row">
+      <div class="col-lg-6 d-flex">
+        <div class="card home-card flex-fill" id="home-recent">
+          <div class="card-header"><h3 class="card-title"><i class="fas fa-history mr-2"></i>Recently opened</h3></div>
+          <div class="card-body p-0" id="home-recent-list"></div>
         </div>
       </div>
-    <h5 class="page-title">Dashboard</h5>
-    <div class="dashboard-layout">
-        <!-- Projects Column -->
-        <div class="projects-column">
-            <h2>My Cloud Projects - Overview </h2>
-            <div id="resourceMap" class="projects-list">
-                <!-- Projects will be inserted here -->
-            </div>
+      <div class="col-lg-6 d-flex">
+        <div class="card home-card flex-fill d-none" id="home-projects">
+          <div class="card-header"><h3 class="card-title"><i class="fas fa-project-diagram mr-2"></i>Your projects
+            <span class="home-count" id="home-projects-count"></span></h3>
+            <div class="card-tools"><a href="/dashboard/projects" class="home-link">All projects</a></div></div>
+          <div class="card-body p-0" id="home-projects-list"></div>
         </div>
-
-        <!-- Details Column -->
-        <div class="details-column">
-            <!-- Quick Access Section -->
-            <div id="quickAccess" class="quick-access">
-                <h2>My Tasks</h2>
-                <div class="task-list">
-                    <!-- Tasks will be inserted here -->
-                </div>
-            </div>
-        </div>
+      </div>
     </div>
 
-    {% if not projects %}
-    <div class="welcome-message" style="display: flex; flex-direction: column; justify-content: center; align-items: center; height: 50vh; text-align: center;">
-        <i class="fas fa-door-open fa-4x"></i><br/>
-        <h4>HELLO! </h4>
-        <h3 style="font-weight: bold;">{{ user }}</h3>
+    <div class="row">
+      <div class="col-lg-8 d-flex">
+        <div class="card home-card flex-fill d-none" id="home-runs">
+          <div class="card-header"><h3 class="card-title"><i class="fas fa-play-circle mr-2"></i>Recent runs</h3></div>
+          <div class="card-body p-0" id="home-runs-list"></div>
+        </div>
+      </div>
+      <div class="col-lg-4 d-flex">
+        <div class="card home-card flex-fill d-none" id="home-tasks">
+          <div class="card-header"><h3 class="card-title"><i class="fas fa-tasks mr-2"></i>Your tasks
+            <span class="home-count" id="home-tasks-count"></span></h3></div>
+          <div class="card-body p-0" id="home-tasks-list"></div>
+        </div>
+      </div>
     </div>
-    {% endif %}
+  </div>
 </div>
 {% endblock %}
 
 {% block global_stats_scripts %}
-<script>
-    function getCurrentUser() {
-        return "{{ user }}";
-    }
-</script>
 {{ super() }}
-<script src="{{ static_content_url }}/static/custom/js/resource-map.js"></script>
+<script src="{{ static_content_url }}/static/custom/js/home.js?v=5"></script>
 {% endblock %}

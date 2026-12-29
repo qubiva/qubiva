@@ -81,6 +81,98 @@ async def has_project_permission(
         return False
 
 
+class Access:
+    """What one user may see across projects, worked out once per request.
+
+    Same rules as the @permissions route decorator (app/decorators.py), so Home and
+    search show exactly what the destination pages would let the user open:
+    - org admins: everything;
+    - project members: their org roles plus their project roles, and project_get;
+    - anyone else with an org role: their org roles on every project, and project_get;
+    - nobody else: nothing.
+    Anything unexpected denies. Use `projects(...)` to filter a query before it runs, so
+    counts, ranking and paging only ever see permitted records."""
+
+    def __init__(self, rbac, username: str, org_roles: List[str], member_roles: dict):
+        self.rbac = rbac
+        self.username = username
+        self.org_roles = list(org_roles or [])
+        self.member_roles = member_roles  # project name -> the user's roles there
+        self.org_admin = "org_admin" in self.org_roles
+
+    @classmethod
+    async def load(cls, user: dict) -> "Access":
+        from app.deps import db_manager, rbac
+        username = user.get("username") or ""
+        member_roles = {}
+        try:
+            rows = await db_manager.find_documents_with_projection(
+                "projects", {"members.username": username}, {"project_name": 1, "members": 1, "_id": 0})
+            for project in rows or []:
+                for member in project.get("members") or []:
+                    if member.get("username") == username:
+                        member_roles[project["project_name"]] = list(member.get("roles") or [])
+        except Exception as e:
+            logger.warning("Could not load project memberships for %s: %s", username, e)
+        return cls(rbac, username, user.get("org_roles") or [], member_roles)
+
+    def _check(self, required: List[str], project_roles: List[str]) -> bool:
+        try:
+            allowed, _ = self.rbac.check_permissions(list(required), project_roles, self.org_roles)
+            return bool(allowed)
+        except Exception as e:
+            logger.warning("Permission check failed for %s: %s", self.username, e)
+            return False
+
+    def can(self, project: str, *required: str) -> bool:
+        """True if the user holds every `required` permission on `project`."""
+        if not project:
+            return False
+        if self.org_admin:
+            return True
+        if project in self.member_roles:
+            roles = self.member_roles[project]
+        elif self.org_roles:
+            roles = ["*"]  # how get_user_roles_by_project treats org users outside the project
+        else:
+            return False
+        if not required or list(required) == ["project_get"]:
+            return True  # project_get comes with access
+        return self._check(list(required), roles)
+
+    def projects(self, *required: str) -> Optional[List[str]]:
+        """Projects where the user holds every `required` permission: None means every
+        project (never a list of them all), [] means none."""
+        if self.org_admin:
+            return None
+        if self.org_roles and (not required or list(required) == ["project_get"]
+                               or self._check(list(required), ["*"])):
+            return None
+        return sorted(p for p in self.member_roles if self.can(p, *required))
+
+    def can_org(self, *required: str) -> bool:
+        """True if the user's org roles grant every `required` permission."""
+        return self.org_admin or (bool(self.org_roles) and self._check(list(required), []))
+
+    def any_projects(self, *required: str) -> bool:
+        found = self.projects(*required)
+        return found is None or bool(found)
+
+
+def project_filter(projects: Optional[List[str]], scope: Optional[str] = None, field: str = "project_name") -> Optional[dict]:
+    """A Mongo filter on `field` for the permitted `projects` (None = all), narrowed to
+    `scope` when one is chosen. None means nothing is permitted: skip the query."""
+    if scope:
+        if projects is not None and scope not in projects:
+            return None
+        return {field: scope}
+    if projects is None:
+        return {}
+    if not projects:
+        return None
+    return {field: {"$in": projects}}
+
+
 async def anywhere_permissions(user: dict) -> List[str]:
     """Permissions the user holds org-wide or in at least one project. Pages use it to
     hide links to what the user can't use anywhere (e.g. the Audit Log for a user who

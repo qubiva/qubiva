@@ -307,6 +307,7 @@ def permissions(required_permissions: List[str]):
             # Call the wrapped function with updated kwargs
             return await func(*args, **kwargs)
 
+        wrapper.qubiva_permissions = tuple(required_permissions)  # read by app/pages.py
         return wrapper
 
     return decorator
