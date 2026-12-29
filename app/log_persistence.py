@@ -4,6 +4,7 @@ Log persistence service using Loki for runner job log storage and retrieval.
 Supports per-job-type configurable retention with automatic cleanup.
 Job types: terraform, discovery (each with independent retention period).
 """
+import asyncio
 import logging
 import os
 import time
@@ -21,6 +22,21 @@ REQUEST_TYPE_TO_JOB_TYPE = {
     'discovery_run': 'discovery',
     'benchmark_run': 'discovery',
 }
+
+# The MongoDB copy of a run's log (requests.partial_logs) keeps at most this many characters,
+# the end of the log. A copy shorter than this is the whole log; one this long may be cut.
+PARTIAL_LOGS_MAX_CHARS = 512000
+
+
+def tail_for_partial_logs(text: str) -> str:
+    """The part of a log stored in requests.partial_logs."""
+    return text[-PARTIAL_LOGS_MAX_CHARS:] if len(text) > PARTIAL_LOGS_MAX_CHARS else text
+
+
+def partial_logs_is_whole(text: str) -> bool:
+    """True when a stored partial_logs copy cannot have been cut."""
+    return len(text or "") < PARTIAL_LOGS_MAX_CHARS
+
 
 DEFAULT_RETENTION_DAYS = {
     'terraform': 90,
@@ -156,6 +172,8 @@ class LogPersistenceService:
     PAGE_SIZE = 5000
     # Safety stop for a runaway log (well beyond the 50,000 lines read from a pod).
     MAX_LINES = 200000
+    # Pauses before retrying a failed page (so three tries in all).
+    RETRY_DELAYS = (0.5, 1.5)
 
     async def _query_page(self, client, request_id: str, start_ns: int, end_ns: int):
         """One Loki page: (timestamp_ns, line, phase) tuples in time order, or None on error."""
@@ -178,44 +196,80 @@ class LogPersistenceService:
         rows.sort(key=lambda r: r[0])
         return rows
 
-    async def query_log_entries(self, request_id: str) -> list:
-        """All stored lines of a run, in order, as (timestamp_ns, line, phase).
+    async def _query_page_retrying(self, client, request_id: str, start_ns: int, end_ns: int):
+        """One page, retried on an error or timeout. Rows ([] = nothing in the range), or
+        None when every try failed. A failure is never taken for the end of the log."""
+        for attempt in range(len(self.RETRY_DELAYS) + 1):
+            try:
+                page = await self._query_page(client, request_id, start_ns, end_ns)
+            except Exception as e:
+                logger.warning(f"Loki query error for {request_id}: {e}")
+                page = None
+            if page is not None:
+                return page
+            if attempt < len(self.RETRY_DELAYS):
+                await asyncio.sleep(self.RETRY_DELAYS[attempt])
+        return None
 
-        Reads page by page, so long logs are complete (a single query stops at
-        5000 lines). Tries the last 7 days first (fast), then widens.
+    async def read_log_entries(self, request_id: str):
+        """All stored lines of a run, in order, as (timestamp_ns, line, phase), and whether
+        that is the whole log: (rows, complete).
+
+        Reads page by page (a single query stops at 5000 lines), trying the last 7 days
+        first (fast), then wider. complete is False when a page still failed after its
+        retries, or the log hit MAX_LINES; rows are then only the start of the log.
         """
         try:
             client = self._get_client()
             end_ns = int(datetime.now(timezone.utc).timestamp() * 1e9)
+            failed = False
             for days_back in (7, 30, 91):  # Loki refuses one query longer than 93 days
                 start_ns = end_ns - int(days_back * 86400 * 1e9)
-                try:
-                    page = await self._query_page(client, request_id, start_ns, end_ns)
-                except Exception:
-                    continue  # timeout or connection error: try a wider range
+                page = await self._query_page_retrying(client, request_id, start_ns, end_ns)
+                if page is None:
+                    failed = True
+                    continue  # try a wider range; if all fail, nothing is known
                 if not page:
                     continue
                 rows = list(page)
-                while len(page) >= self.PAGE_SIZE and len(rows) < self.MAX_LINES:
-                    page = await self._query_page(client, request_id, rows[-1][0] + 1, end_ns)
-                    if not page:
-                        break
+                while len(page) >= self.PAGE_SIZE:
+                    if len(rows) >= self.MAX_LINES:
+                        return rows, False
+                    page = await self._query_page_retrying(client, request_id, rows[-1][0] + 1, end_ns)
+                    if page is None:
+                        logger.warning(f"Loki failed part way through the log of {request_id}: "
+                                       f"read {len(rows)} lines, the rest is missing")
+                        return rows, False
                     rows.extend(page)
-                return rows
-            return []
+                return rows, True
+            return [], not failed
         except Exception as e:
             logger.error(f"Failed to query logs from Loki for {request_id}: {e}")
-            return []
+            return [], False
 
-    async def query_log_blocks(self, request_id: str) -> list:
-        """Stored lines grouped by phase, in order: [{"phase": "plan"|"apply"|None, "lines": [...]}]."""
+    async def query_log_entries(self, request_id: str) -> list:
+        """All stored lines of a run, in order, as (timestamp_ns, line, phase)."""
+        return (await self.read_log_entries(request_id))[0]
+
+    @staticmethod
+    def _blocks(rows) -> list:
         blocks = []
-        for _, line, phase in await self.query_log_entries(request_id):
+        for _, line, phase in rows:
             if blocks and blocks[-1]["phase"] == phase:
                 blocks[-1]["lines"].append(line)
             else:
                 blocks.append({"phase": phase, "lines": [line]})
         return blocks
+
+    async def read_log_blocks(self, request_id: str):
+        """(blocks, complete): stored lines grouped by phase, in order, and whether that is
+        the whole log. Blocks: [{"phase": "plan"|"apply"|None, "lines": [...]}]."""
+        rows, complete = await self.read_log_entries(request_id)
+        return self._blocks(rows), complete
+
+    async def query_log_blocks(self, request_id: str) -> list:
+        """Stored lines grouped by phase, in order: [{"phase": "plan"|"apply"|None, "lines": [...]}]."""
+        return (await self.read_log_blocks(request_id))[0]
 
     async def query_logs(self, request_id: str) -> Optional[str]:
         """Full stored log text of a run (all phases, in order), or None."""

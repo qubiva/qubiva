@@ -215,6 +215,106 @@ async def test_long_logs_are_read_page_by_page_and_grouped_by_phase(monkeypatch)
     assert (await svc.query_logs("r1")).count("\n") == 9999
 
 
+# --- Loki failing part way: never shown as the whole log ----------------------------
+
+NOW_NS = 1_900_000_000 * 10**9
+
+
+class FlakyLoki(FakeLoki):
+    """FakeLoki that answers 503 for chosen calls (1-based), or for every call from one on."""
+    def __init__(self, entries, fail_calls=(), fail_from=None):
+        super().__init__(entries)
+        self.fail_calls, self.fail_from = set(fail_calls), fail_from
+
+    async def get(self, url, params):
+        n = self.calls + 1
+        if n in self.fail_calls or (self.fail_from is not None and n >= self.fail_from):
+            self.calls = n
+
+            class R:
+                status_code, text = 503, "unavailable"
+            return R()
+        return await super().get(url, params)
+
+
+def loki_service(monkeypatch, loki):
+    svc = LogPersistenceService.__new__(LogPersistenceService)
+    svc.loki_url = "http://loki"
+    svc.RETRY_DELAYS = (0, 0)
+    svc._get_client = lambda: loki
+
+    class FixedNow:
+        @staticmethod
+        def now(tz=None):
+            from datetime import datetime, timezone
+            return datetime.fromtimestamp(NOW_NS / 1e9, timezone.utc)
+    import app.log_persistence as lp
+    monkeypatch.setattr(lp, "datetime", FixedNow)
+    return svc
+
+
+SIX_THOUSAND = [(NOW_NS - 10**9 + i, f"l{i}", None) for i in range(6000)]
+
+
+async def test_a_failed_page_is_not_the_end_of_the_log(monkeypatch):
+    # DOT's case: the first 5000 lines, then Loki answers 503 for the rest, every time
+    svc = loki_service(monkeypatch, FlakyLoki(SIX_THOUSAND, fail_from=2))
+    rows, complete = await svc.read_log_entries("r1")
+    assert len(rows) == 5000 and complete is False
+
+
+async def test_a_page_that_fails_once_is_retried(monkeypatch):
+    loki = FlakyLoki(SIX_THOUSAND, fail_calls={2})
+    rows, complete = await loki_service(monkeypatch, loki).read_log_entries("r1")
+    assert len(rows) == 6000 and complete is True and loki.calls == 3
+
+
+async def test_incomplete_loki_uses_the_mongodb_copy_when_it_is_whole(monkeypatch):
+    svc = loki_service(monkeypatch, FlakyLoki(SIX_THOUSAND, fail_from=2))
+    whole = "\n".join(f"l{i}" for i in range(6000))      # well under the copy's size limit
+    s = CloudWatchLogStreamer(FakeDb({"state": "completed", "partial_logs": whole}), svc)
+    ws = FakeSocket()
+    await s.stream_logs(ws, "r1")
+    assert ws.content() == [f"l{i}" for i in range(6000)]
+    assert not any("incomplete" in x for x in ws.lines())
+
+
+async def test_incomplete_and_no_whole_copy_says_so_in_viewer_and_download(monkeypatch):
+    from app.log_persistence import PARTIAL_LOGS_MAX_CHARS
+    svc = loki_service(monkeypatch, FlakyLoki(SIX_THOUSAND, fail_from=2))
+    cut = "x" * PARTIAL_LOGS_MAX_CHARS                     # a copy this long may have been cut
+    s = streamer({"state": "completed", "partial_logs": cut}, [])
+    s.log_persistence = svc
+    ws = FakeSocket()
+    await s.stream_logs(ws, "r1")
+    info = [x for x in ws.lines() if x.startswith("Qubiva: >")]
+    assert len(ws.content()) == 5000
+    assert "incomplete" in info[0] and "first 5,000 lines" in info[0]
+    assert "incomplete" in info[-2] and info[-1] == "Qubiva: > Run completed."   # said again at the end
+    s.log_persistence = loki_service(monkeypatch, FlakyLoki(SIX_THOUSAND, fail_from=2))   # a fresh read for the download
+    text = (await s.get_full_logs("r1")).split("\n")
+    assert "incomplete" in text[0] and "incomplete" in text[-1] and len(text) == 5002
+
+
+async def test_loki_down_and_no_copy_is_not_reported_as_no_logs(monkeypatch):
+    svc = loki_service(monkeypatch, FlakyLoki(SIX_THOUSAND, fail_from=1))
+    s = streamer({"state": "completed"}, [])
+    s.log_persistence = svc
+    ws = FakeSocket()
+    await s.stream_logs(ws, "r1")
+    assert any("Could not read this run's stored log" in x for x in ws.lines())
+    assert not any("No stored logs" in x for x in ws.lines())
+
+
+async def test_only_the_end_of_a_long_log_is_stored_says_so():
+    from app.log_persistence import PARTIAL_LOGS_MAX_CHARS
+    cut = "\n".join(["y" * 99] * (PARTIAL_LOGS_MAX_CHARS // 100 + 1))
+    s = CloudWatchLogStreamer(FakeDb({"state": "completed", "partial_logs": cut}), FakeStore([]))
+    ws = FakeSocket()
+    await s.stream_logs(ws, "r1")
+    assert any("only its end is stored" in x for x in ws.lines())
+
+
 def test_ls_module_exports_the_finished_states_the_page_uses():
     page_states = {'completed', 'benchmark succeeded', 'benchmark failed', 'execution failed', 'failed',
                    'timed out', 'cancelled', 'rejected', 'approval_timed_out'}
