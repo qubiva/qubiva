@@ -24,6 +24,8 @@ from typing import ClassVar, Dict, List, Optional
 
 from kubernetes import client as k8s_client, config as k8s_config
 
+from app.log_persistence import tail_for_partial_logs
+
 logger = logging.getLogger('uvicorn.error')
 
 
@@ -973,7 +975,7 @@ class RunnerPoolManager:
         if not pushed and request_tracker:
             # Loki unavailable — write directly to the request document so the
             # log viewer can replay output without an external log store.
-            fallback_text = log_text[-512000:] if len(log_text) > 512000 else log_text
+            fallback_text = tail_for_partial_logs(log_text)
             try:
                 await request_tracker.update_request_fields(
                     request_id, {"partial_logs": fallback_text}

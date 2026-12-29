@@ -24,6 +24,7 @@ from app.auth_helpers import authenticate_http_user, authenticate_websocket_user
 from app.decorators import permissions
 from app.request_manager import RequestTracker
 from app.log_streamer import CloudWatchLogStreamer
+from app.log_persistence import tail_for_partial_logs
 from app.artifacts_downloader import (
     RequestIDNotFoundError,
     NoFilesFoundError,
@@ -278,7 +279,7 @@ async def stop_request_execution(
                 # several seconds after a successful push, so the log viewer
                 # would show nothing on an immediate page refresh.  MongoDB is
                 # readable the instant the document is written.
-                fallback_text = log_text[-512000:] if len(log_text) > 512000 else log_text
+                fallback_text = tail_for_partial_logs(log_text)
                 await tracker.update_request_fields(
                     request_id, {"partial_logs": fallback_text}
                 )

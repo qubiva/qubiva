@@ -6,6 +6,8 @@ from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
 from kubernetes_asyncio import client as k8s_client, config as k8s_config
 
+from app.log_persistence import partial_logs_is_whole
+
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
 
@@ -19,6 +21,13 @@ FINISHED_STATES = {
 CHUNK_LINES = 500
 
 PHASE_HEADINGS = {"plan": "--- Plan phase ---", "apply": "--- Apply phase ---"}
+
+# Said before and after a stored log that is not the whole log, and instead of one that
+# could not be read at all. Never shown as if it were complete.
+CUT_BY_STORE = ("This log is incomplete: the log store failed while it was being read. "
+                "Showing the first {n} lines. Try again in a minute.")
+CUT_TAIL_ONLY = "This log is incomplete: only its end is stored. Showing the last {n} lines."
+UNREADABLE = "Could not read this run's stored log: the log store is not responding. Try again in a minute."
 
 
 class CloudWatchLogStreamer:
@@ -36,31 +45,60 @@ class CloudWatchLogStreamer:
         self._k8s_initialized = False
         self._k8s_cfg = None  # fixed Configuration for in-cluster auth workaround
 
-    async def _query_persisted_blocks(self, request_id: str) -> list:
-        """Stored logs as [{"phase": "plan"|"apply"|None, "lines": [...]}], in order.
+    async def _read_persisted(self, request_id: str):
+        """Stored log as (blocks, problem). blocks: [{"phase": "plan"|"apply"|None, "lines": [...]}],
+        in order. problem: None when the blocks are the whole log, otherwise what to tell
+        the reader (incomplete, or unreadable when there are no blocks).
 
-        Loki first; falls back to the MongoDB partial_logs field, which is written
-        at once (Loki has an indexing delay) and works without Loki at all.
+        Loki first. The MongoDB partial_logs copy is written at once (Loki has an indexing
+        delay) and works without Loki, but keeps only the end of a long log: it replaces a
+        Loki read only when Loki has nothing, or when Loki's read broke off and the copy is
+        provably whole and at least as long.
         """
+        blocks, complete = [], True
         if self.log_persistence:
             try:
-                blocks = await self.log_persistence.query_log_blocks(request_id)
-                if blocks:
-                    return blocks
+                if hasattr(self.log_persistence, "read_log_blocks"):
+                    blocks, complete = await self.log_persistence.read_log_blocks(request_id)
+                else:
+                    blocks = await self.log_persistence.query_log_blocks(request_id)
             except Exception as e:
                 logger.warning(f"Failed to query persisted logs for {request_id}: {e}")
+                blocks, complete = [], False
+        if blocks and complete:
+            return blocks, None
+
+        copy = None
         try:
             doc = await self.db_manager.find_document("requests", {"request_id": request_id})
-            if doc and doc.get("partial_logs"):
-                return [{"phase": None, "lines": doc["partial_logs"].split('\n')}]
+            copy = (doc or {}).get("partial_logs") or None
         except Exception as e:
             logger.warning(f"Failed to query partial_logs from MongoDB for {request_id}: {e}")
-        return []
+        copy_lines = copy.split('\n') if copy else []
+        copy_whole = bool(copy) and partial_logs_is_whole(copy)
+
+        if blocks:  # Loki broke off part way
+            loki_count = sum(len(b["lines"]) for b in blocks)
+            if copy_whole and len(copy_lines) >= loki_count:
+                return [{"phase": None, "lines": copy_lines}], None
+            return blocks, CUT_BY_STORE.format(n=f"{loki_count:,}")
+        if copy:
+            tail_note = None if copy_whole else CUT_TAIL_ONLY.format(n=f"{len(copy_lines):,}")
+            return [{"phase": None, "lines": copy_lines}], tail_note
+        return [], (None if complete else UNREADABLE)
+
+    async def _query_persisted_blocks(self, request_id: str) -> list:
+        """Stored logs as [{"phase": "plan"|"apply"|None, "lines": [...]}], in order."""
+        return (await self._read_persisted(request_id))[0]
 
     async def _query_persisted_logs(self, request_id: str) -> Optional[str]:
-        """Full stored log text (all phases, in order), or None."""
-        blocks = await self._query_persisted_blocks(request_id)
+        """Full stored log text (all phases, in order), or None. A log that is not complete
+        starts and ends with a line saying so; one that could not be read is that line alone."""
+        blocks, problem = await self._read_persisted(request_id)
         lines = [line for b in blocks for line in b["lines"]]
+        if problem:
+            note = f"Qubiva: > {problem}"
+            return '\n'.join([note] + lines + [note]) if lines else note
         return '\n'.join(lines) if lines else None
 
     @staticmethod
@@ -102,12 +140,22 @@ class CloudWatchLogStreamer:
         before following the apply pod), so they are not sent twice.
         Returns the number of log lines sent (0 = nothing stored).
         """
+        return (await self._send_persisted(websocket, request_id, skip_lines))[0]
+
+    async def _send_persisted(self, websocket: WebSocket, request_id: str, skip_lines: int = 0):
+        """(lines sent, told): as _stream_persisted_logs; told is True when the reader was
+        already told why there is nothing (the store could not be read).
+        An incomplete log is said to be so before its lines and again after them."""
         try:
-            blocks = await self._query_persisted_blocks(request_id)
+            blocks, problem = await self._read_persisted(request_id)
             blocks = [{"phase": b["phase"], "lines": list(self._expand(b["lines"]))} for b in blocks]
             blocks = [b for b in blocks if b["lines"]]
             if not blocks:
-                return 0
+                if problem:
+                    await self.send_info_message(websocket, problem)
+                return 0, bool(problem)
+            if problem:
+                await self.send_info_message(websocket, problem)
             headed = len({b["phase"] for b in blocks if b["phase"]}) > 1
             sent = 0
             for block in blocks:
@@ -123,10 +171,12 @@ class CloudWatchLogStreamer:
                 if headed_now and block["phase"] in PHASE_HEADINGS:
                     await self.send_info_message(websocket, PHASE_HEADINGS[block["phase"]])
                 sent += await self._send_lines(websocket, lines)
-            return sent
+            if problem:
+                await self.send_info_message(websocket, problem)   # the viewer opens at the end
+            return sent, False
         except Exception as e:
             logger.warning(f"Failed to stream persisted logs for {request_id}: {e}")
-            return 0
+            return 0, False
 
     async def get_full_logs(self, request_id: str) -> Optional[str]:
         """Return full logs for a request: the stored log for finished runs (all
@@ -248,8 +298,8 @@ class CloudWatchLogStreamer:
     async def _finish_from_storage(self, websocket: WebSocket, request_id: str, state: str,
                                    skip_lines: int = 0):
         """A finished run: send the stored log once (no pod), then close."""
-        sent = await self._stream_persisted_logs(websocket, request_id, skip_lines=skip_lines)
-        if not sent and not skip_lines:
+        sent, told = await self._send_persisted(websocket, request_id, skip_lines=skip_lines)
+        if not sent and not skip_lines and not told:
             await self.send_info_message(websocket, "No stored logs were found for this run.")
         await self.send_info_message(websocket, f"Run {state}.")
         await websocket.close(code=1000)
