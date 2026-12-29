@@ -98,7 +98,7 @@ async def home_scopes(user: dict = Depends(authenticate_http_user), q: str = Que
 
 class HomePrefs(BaseModel):
     scope: Optional[str] = None       # "" clears it (All accessible)
-    checklist_hidden: Optional[bool] = None
+    checklist_collapsed: Optional[bool] = None
 
 
 @router.put("/api/v1/home/prefs")
@@ -110,8 +110,8 @@ async def put_home_prefs(body: HomePrefs, user: dict = Depends(authenticate_http
         if body.scope and not access.can(body.scope):
             return {"status": "ignored"}
         update["scope"] = body.scope or None
-    if body.checklist_hidden is not None:
-        update["checklist_hidden"] = body.checklist_hidden
+    if body.checklist_collapsed is not None:
+        update["checklist_collapsed"] = body.checklist_collapsed
     if update:
         await db_manager.db[PREFS].update_one({"username": access.username}, {"$set": update}, upsert=True)
     return {"status": "success"}
@@ -145,3 +145,17 @@ async def search_pick(request: Request, user: dict = Depends(authenticate_http_u
                       command: str = Query(..., max_length=50), q: str = Query("", max_length=200)):
     access = await Access.load(user)
     return await Searcher(db_manager.db, access, request.app).pick(command, q)
+
+
+@router.get("/api/v1/home/list")
+async def home_list(user: dict = Depends(authenticate_http_user),
+                    tile: str = Query(..., max_length=30), state: str = Query(..., max_length=30),
+                    q: str = Query("", max_length=200), benchmark: Optional[str] = Query(None, max_length=200),
+                    scope: Optional[str] = Query(None, max_length=200),
+                    limit: int = Query(25, ge=1, le=100)):
+    """The accounts or workspaces behind a number on a Home tile, among those the user
+    may see (the same permissions as the tile)."""
+    from app import home_status
+    access = await Access.load(user)
+    effective = scope if scope and access.can(scope) else None
+    return await home_status.list_rows(db_manager.db, access, effective, tile, state, q, benchmark, limit)

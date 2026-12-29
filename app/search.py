@@ -44,7 +44,7 @@ class Command:
 COMMANDS: Sequence[Command] = (
     # the names match the buttons they lead to (the workspace page's "Start run", the
     # account page's "Run Discovery"); keywords are the words people use for them
-    Command("run", "Start a run on a workspace", "project_workspace_execute", "workspace",
+    Command("run", "Start {an_engine} run", "project_workspace_execute", "workspace",
             "/dashboard/projects/{project}/workspaces/{workspace}",
             ("plan", "apply", "destroy", "deploy", "terraform", "tofu", "opentofu", "iac", "infrastructure")),
     Command("benchmark", "Run a benchmark", "project_cloud_account_query_run", "account",
@@ -69,6 +69,25 @@ COMMANDS: Sequence[Command] = (
     Command("ask", "Ask the Cloud Analyst", "org_analyst_use", None, "/dashboard/analyst",
             ("ai", "question", "chat", "assistant")),
 )
+
+
+ENGINE_LABELS = {"tofu": "OpenTofu", "terraform": "Terraform"}
+
+
+def engine_label() -> str:
+    """The IaC engine this installation runs (config terraform.engine), as people know it."""
+    try:
+        from app.app_config_manager import ConfigManager
+        engine = ConfigManager.get_config("terraform", "engine") or "tofu"
+    except Exception:
+        engine = "tofu"
+    return ENGINE_LABELS.get(engine, str(engine).title())
+
+
+def command_title(command: "Command") -> str:
+    label = engine_label()
+    article = "an" if label[:1].lower() in "aeiou" else "a"
+    return command.title.format(an_engine=f"{article} {label}", engine=label)
 
 
 def parse(q: str) -> dict:
@@ -302,7 +321,7 @@ class Searcher:
         results = _diverse(results, limit) if limit <= 10 else results[:limit]
         for r in results:
             r.pop("_rank", None)
-        # what you can do, after what matched: typing "plan" offers "Start a run on a workspace"
+        # what you can do, after what matched: typing "plan" offers "Start an OpenTofu run"
         if term and not (kind or scope or parsed["run"]):
             results += [c for c in self.commands(term, best=2)][:2]
         return {"mode": "search", "results": results,
@@ -315,10 +334,11 @@ class Searcher:
             allowed = self.access.can_org(c.needs) if c.needs.startswith("org_") else self.access.any_projects(c.needs)
             if not allowed:
                 continue
-            t = best_tier(text, c.title, c.keywords)
+            title = command_title(c)
+            t = best_tier(text, title, c.keywords)
             if t is None or t > best:
                 continue
-            out.append({"type": "command", "key": c.key, "title": c.title, "pick": c.pick,
+            out.append({"type": "command", "key": c.key, "title": title, "pick": c.pick,
                         "url": c.path if not c.pick else None, "icon": "fas fa-chevron-right", "_t": t})
         out.sort(key=lambda r: r["_t"])
         return [{k: v for k, v in r.items() if k != "_t"} for r in out]
@@ -348,7 +368,7 @@ class Searcher:
             r.pop("_rank", None)
             r["url"] = command.path.format(project=r.get("project") or "", workspace=r.get("workspace") or "",
                                            cloud_platform=r.get("cloud_platform") or "", account=r.get("account") or "")
-        return {"mode": "pick", "command": {"key": command.key, "title": command.title, "pick": command.pick},
+        return {"mode": "pick", "command": {"key": command.key, "title": command_title(command), "pick": command.pick},
                 "results": results}
 
 

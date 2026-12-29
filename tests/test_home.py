@@ -52,8 +52,9 @@ async def db():
         {"project_name": "pay", "name": "network-prod"}, {"project_name": "secret", "name": "network-prod"},
         {"project_name": "secret", "name": "network-secret"}])
     await database.cloud_accounts.insert_many([
-        {"project_name": "pay", "account_id": "111", "cloud_platform": "aws"},
-        {"project_name": "pay", "account_id": "222", "cloud_platform": "aws"},
+        {"project_name": "pay", "account_id": "111", "cloud_platform": "aws", "alert_configuration": {"configured": True}},
+        {"project_name": "pay", "account_id": "222", "cloud_platform": "aws",
+         "alert_configuration": {"configured": False, "status": "invalid"}},
         {"project_name": "pay", "account_id": "333", "cloud_platform": "gcp"},
         {"project_name": "pay", "account_id": "444", "cloud_platform": "azure"},
         {"project_name": "pay", "account_id": "555", "cloud_platform": "aws"},
@@ -81,6 +82,10 @@ async def db():
              run_type="benchmark", benchmark_id="cis", state="benchmark failed", requested_on=ago(hours=2)),
         dict(request_id="f2", project_name="pay", cloud_account="222", cloud_platform="aws", request_type="query_run",
              run_type="benchmark", benchmark_id="cis", state="failed", requested_on=ago(hours=2)),
+        dict(request_id="f3", project_name="pay", cloud_account="333", cloud_platform="gcp", request_type="query_run",
+             run_type="benchmark", benchmark_id="cis", state="benchmark succeeded", requested_on=ago(hours=3)),
+        dict(request_id="f5", project_name="pay", cloud_account="555", cloud_platform="aws", request_type="query_run",
+             run_type="benchmark", benchmark_id="cis", state="completed", requested_on=ago(hours=3)),
         # discovery: 111 current, 222 failed after a good one, 333 daily but 3 days old (stale),
         # 444 never, 555 no schedule and older than the 7-day window (stale)
         dict(request_id="g1", project_name="pay", cloud_account="111", cloud_platform="aws", request_type="discovery_run",
@@ -105,6 +110,10 @@ async def db():
           "cloud_alert_id": f"a{i}", "created_at": ago(days=i)} for i in range(3)]
         + [{"project_name": "pay", "cloud_platform": "aws", "account_id": "111", "status": "resolved", "cloud_alert_id": "r"},
            {"project_name": "secret", "cloud_platform": "aws", "account_id": "999", "status": "open", "cloud_alert_id": "s"}])
+    await database.users.insert_one({"username": "viewer", "api_tokens": [
+        {"token_name": "ci-deploy", "created_at": ago(days=27), "expiry_hours": 24 * 30},
+        {"token_name": "long-lived", "created_at": ago(days=1), "expiry_hours": 24 * 365},
+        {"token_name": "old", "created_at": ago(days=400), "expiry_hours": 24 * 30}]})
     await database.tasks.insert_many([
         {"project_name": "pay", "id": "t1", "title": "Rotate keys", "status": "blocked", "assignedTo": "viewer"},
         {"project_name": "pay", "id": "t2", "title": "Tag buckets", "status": "todo", "assignedTo": "viewer",
@@ -177,7 +186,7 @@ async def test_failures_cleared_by_a_later_success_and_violations_are_not_failur
 async def test_coverage_states(db):
     got = await home.coverage(db, access("cloud"), None)
     assert got["accounts"] == 5                         # never the hidden project's account
-    assert got["counts"] == {"current": 1, "stale": 2, "failed": 1, "never": 1, "running": 0}
+    assert got["counts"] == {"current": 1, "stale": 2, "failed": 1, "never": 1, "running": 0, "excluded": 0}
     failed = next(i for i in got["items"] if i["status"] == "failed")
     assert failed["target"] == "222" and failed["last_good"]
     stale = {i["target"]: i for i in got["items"] if i["status"] == "stale"}
@@ -207,7 +216,7 @@ async def test_home_leaves_out_what_the_user_cannot_use(db):
     assert kinds[0] == "review"                         # a destroying plan first
     assert "Discovery coverage" not in sections["attention"]["sources"]
     viewer = (await home.build(db, access("viewer"), None, {}))["sections"]
-    assert "runs" not in viewer and all(i["kind"] in ("alerts", "task") for i in viewer["attention"]["items"])
+    assert "runs" not in viewer and all(i["kind"] in ("alerts", "task", "token") for i in viewer["attention"]["items"])
 
 
 async def test_a_failing_section_does_not_stop_the_others(db):
@@ -221,17 +230,19 @@ async def test_a_failing_section_does_not_stop_the_others(db):
 
 async def test_checklist_from_real_state(db):
     admin = access("root", ["org_admin"])
-    got = await home.checklist(db, admin, "pay", hidden=False)
+    got = await home.checklist(db, admin, "pay", collapsed=False)
     steps = {s["key"]: s["done"] for t in got["tracks"] for s in t["steps"]}
     assert steps["account"] and steps["discovery"] and steps["workspace"] and not steps["repo"]
-    assert await home.checklist(db, admin, "pay", hidden=True) is None
+    # collapsing keeps it, with its progress; only finishing every step ends it
+    folded = await home.checklist(db, admin, "pay", collapsed=True)
+    assert folded["collapsed"] and folded["done"] == 5 and folded["total"] == 6   # only the repo step is left
     # a viewer can do none of it: no checklist
-    assert await home.checklist(db, access("viewer"), None, hidden=False) is None
+    assert await home.checklist(db, access("viewer"), None, collapsed=False) is None
     # no projects at all: creating one is the first step, for who may
     await db.projects.delete_many({})
-    got = await home.checklist(db, admin, None, hidden=False)
+    got = await home.checklist(db, admin, None, collapsed=False)
     assert got["create_project"]["url"] == "/dashboard/projects/create"
-    assert await home.checklist(db, access("nobody"), None, hidden=False) is None
+    assert await home.checklist(db, access("nobody"), None, collapsed=False) is None
 
 
 # --------------------------------------------------------------------------- search
@@ -284,11 +295,13 @@ async def test_the_words_people_use(db):
     dm = Searcher(db, access("dm"), app)
     # "plan" (no ">") offers what you can do, after what matched, in the app's own words
     got = (await dm.search("plan"))["results"]
-    assert got[-1]["type"] == "command" and got[-1]["title"] == "Start a run on a workspace"
-    assert [r["title"] for r in await_commands(dm, "plan workspace")] == ["Start a run on a workspace"]
+    assert got[-1]["type"] == "command" and got[-1]["title"] == "Start an OpenTofu run"   # the default engine
+    assert [r["title"] for r in await_commands(dm, "plan")] == ["Start an OpenTofu run"]
+    with patch("app.search.engine_label", lambda: "Terraform"):
+        assert [r["title"] for r in await_commands(dm, "terraform")] == ["Start a Terraform run"]
     admin = Searcher(db, access("root", ["org_admin"]), app, current_project="pay")
     titles = [r["title"] for r in (await admin.search("terraform"))["results"]]
-    assert "Workspaces" in titles and "Start a run on a workspace" in titles
+    assert "Workspaces" in titles and "Start an OpenTofu run" in titles
     # Google Cloud calls an account a project: "gcp project" leads to cloud accounts, never a Qubiva project
     got = (await admin.search("gcp project"))["results"]
     assert got and not any(r["type"] == "project" for r in got)
@@ -375,3 +388,103 @@ async def test_scope_picker_never_sends_the_full_list(db):
 
 async def _async(value):
     return value
+
+
+# --------------------------------------------------------------------------- status tiles
+
+async def test_compliance_per_account(db):
+    from app import home_status
+    rows = {r["account"]: r for r in await home_status.compliance_rows(db, access("cloud"), None)}
+    assert rows["111"]["status"] == "violations" and rows["111"]["violations"] == ["cis"]
+    assert rows["222"]["status"] == "couldnt_run"           # the attempt failed, so there is no result
+    assert rows["333"]["status"] == "passing"
+    assert rows["444"]["status"] == "never"                 # a blind spot, not a pass
+    assert rows["555"]["status"] == "unknown"               # finished without saying: never counted as passing
+    assert "999" not in rows                                # another project's account
+    items = home_status.compliance_attention(list(rows.values()))
+    assert [(i["status"], i["accounts"]) for i in items] == [("violations", 1), ("couldnt_run", 1)]
+
+
+async def test_tiles_follow_roles(db):
+    from app import home_status
+    viewer = await home.build(db, access("viewer"), None, {})
+    assert set(viewer["sections"]["tiles"]) == {"alerts"}  # a project viewer: alerts only
+    assert "unmonitored" not in viewer["sections"]["tiles"]["alerts"]  # account settings need account read
+    dm = await home.build(db, access("dm"), None, {})
+    assert set(dm["sections"]["tiles"]) == {"alerts", "changes"}
+    # execute reads each run, so a deployment manager also sees failing workspaces (as in Failed runs)
+    assert dm["sections"]["tiles"]["changes"]["workspaces"] == 1
+    assert dm["sections"]["tiles"]["changes"]["to_review"] == 1 and dm["sections"]["tiles"]["changes"]["destroys"] == 1
+    cloud = (await home.build(db, access("cloud"), None, {}))["sections"]["tiles"]
+    assert cloud["alerts"]["unmonitored"] == 3 and cloud["alerts"]["broken"] == 1
+    assert cloud["compliance"]["never"] == 1 and cloud["inventory"]["stale"] == 2
+    assert "platform" not in (await home.build(db, access("cloud"), None, {}))["sections"]
+    got = await home_status.list_rows(db, access("cloud"), None, "compliance", "never")
+    assert [i["title"] for i in got["items"]] == ["444"] and got["total"] == 1
+    assert (await home_status.list_rows(db, access("viewer"), None, "compliance", "never"))["total"] == 0
+    assert (await home_status.list_rows(db, access("cloud"), None, "nonsense", "never"))["total"] == 0
+
+
+async def test_your_expiring_tokens_only(db):
+    from app import home_status
+    got = await home_status.expiring_tokens(db, "viewer")
+    assert [t["title"] for t in got] == ["ci-deploy"]       # not the long-lived one, not one expired long ago
+    viewer = await home.build(db, access("viewer"), None, {})
+    assert any(i["kind"] == "token" for i in viewer["sections"]["attention"]["items"])
+    assert await home_status.expiring_tokens(db, "dm") == []
+
+
+async def test_platform_health_for_org_admins_only(db):
+    admin = await home.build(db, access("root", ["org_admin"]), None, {})
+    keys = {i["key"] for i in admin["sections"]["platform"]["items"]}
+    assert {"github", "sso", "mcp", "analyst", "policy", "email", "audit", "queue", "pool_iac", "pool_discovery"} <= keys
+    pools = {i["key"]: i for i in admin["sections"]["platform"]["items"]}
+    if pools["pool_iac"]["detail"] in ("Off", "None kept warm"):
+        assert "Helm" in pools["pool_iac"]["hint"]           # says how to keep runners warm
+
+
+async def test_not_needed_hides_blind_spots_never_real_problems(db):
+    from app import home_status
+    mark = {"by": "admin", "at": ago(hours=1)}
+    await db.cloud_accounts.update_one({"account_id": "444"}, {"$set": {
+        "coverage_exclusions": {"inventory": mark, "compliance": mark, "alerts": mark}}})
+    await db.cloud_accounts.update_one({"account_id": "222"}, {"$set": {
+        "coverage_exclusions": {"inventory": mark, "compliance": mark, "alerts": mark}}})
+    inv = {r["account"]: r["status"] for r in await home.inventory_rows(db, access("cloud"), None)}
+    assert inv["444"] == "excluded"        # never discovered, but not needed
+    assert inv["222"] == "failed"          # a failed discovery still shows
+    cmp = {r["account"]: r["status"] for r in await home_status.compliance_rows(db, access("cloud"), None)}
+    assert cmp["444"] == "excluded" and cmp["222"] == "couldnt_run"
+    mon = {r["account"]: r["status"] for r in await home_status.monitoring_rows(db, access("cloud"), None)}
+    assert mon["444"] == "excluded" and mon["222"] == "broken"
+    tiles = (await home.build(db, access("cloud"), None, {}))["sections"]["tiles"]
+    assert tiles["inventory"]["excluded"] == 1 and tiles["inventory"]["never"] == 0
+    assert tiles["alerts"]["unmonitored"] == 2 and tiles["alerts"]["excluded"] == 1
+    # the list says who marked it; the buttons are only for who may edit the account
+    got = await home_status.list_rows(db, access("cloud"), None, "inventory", "excluded")
+    assert "marked not needed by admin" in got["items"][0]["subtitle"] and "exclusion" not in got["items"][0]
+    editor = Access(_rbac(), "ed", [], {"pay": ["project_cloud_account_editor"]})
+    got = await home_status.list_rows(db, editor, None, "inventory", "excluded")
+    assert got["items"][0]["exclusion"]["excluded"] is True
+
+
+
+def test_couldnt_run_is_grouped_by_benchmark():
+    """2,000 accounts whose benchmark couldn't sign in make one row, not 2,000."""
+    from app import home_status
+    rows = [{"project": "p", "account": f"a{i}", "cloud_platform": "aws", "status": "couldnt_run", "violations": [],
+             "broken": ["cis"], "newest": None, "url": f"/x/{i}"} for i in range(2000)]
+    items = home_status.compliance_attention(rows)
+    assert len(items) == 1 and items[0]["accounts"] == 2000 and items[0]["list"]["state"] == "couldnt_run"
+    one = home_status.compliance_attention(rows[:1])
+    assert one[0]["target"] == "a0" and one[0]["url"] == "/x/0" and one[0]["list"] is None
+
+
+
+async def test_getting_started_starts_expanded(db):
+    admin = access("root", ["org_admin"])
+    # the old Hide setting no longer hides or collapses it
+    got = (await home.build(db, admin, "pay", {"checklist_hidden": True}))["sections"]["checklist"]
+    assert got["collapsed"] is False
+    got = (await home.build(db, admin, "pay", {"checklist_collapsed": True}))["sections"]["checklist"]
+    assert got["collapsed"] is True

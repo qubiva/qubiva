@@ -24,6 +24,8 @@ INDEXES = {
         ([("state", ASCENDING), ("project_name", ASCENDING)], {}),
         ([("request_type", ASCENDING), ("project_name", ASCENDING), ("cloud_account", ASCENDING),
           ("requested_on", DESCENDING)], {}),
+        ([("request_type", ASCENDING), ("project_name", ASCENDING), ("workspace_name", ASCENDING),
+          ("requested_on", DESCENDING)], {}),
     ],
     "alerts": [([("status", ASCENDING), ("project_name", ASCENDING)], {})],
     "cloud_accounts": [([("project_name", ASCENDING), ("account_id", ASCENDING)], {})],

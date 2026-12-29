@@ -206,6 +206,17 @@ async def failures(db, access: Access, scope: Optional[str]) -> dict:
     return {"items": items, "total": len(found)}
 
 
+# Statuses an exclusion ("not needed for this account") never hides
+REAL_PROBLEMS = ("failed", "violations", "couldnt_run", "broken")
+EXCLUSION_AREAS = ("inventory", "compliance", "alerts")
+
+
+def excluded_from(account_doc: dict, area: str) -> Optional[dict]:
+    """Who marked the account as not needing this area, and when; None if they didn't."""
+    found = (account_doc.get("coverage_exclusions") or {}).get(area)
+    return found if isinstance(found, dict) else None
+
+
 def fresh_days() -> int:
     """How old an unscheduled account's inventory may be and still count as current
     (Helm: inventory.freshDays)."""
@@ -232,18 +243,40 @@ def schedule_interval(frequency: str) -> Optional[timedelta]:
 
 
 async def coverage(db, access: Access, scope: Optional[str]) -> dict:
+    """Summary of inventory_rows: counts, the oldest stale data, the newest discovery,
+    and the failed or stale accounts for Needs attention."""
+    where = project_filter(access.projects("project_cloud_account_get"), scope)
+    if where is None:
+        return {"accounts": 0, "counts": {}, "items": []}
+    rows = await inventory_rows(db, access, scope)
+    counts = {s: sum(1 for r in rows if r["status"] == s)
+              for s in ("current", "stale", "failed", "never", "running", "excluded")}
+    items = [{"kind": "coverage", "status": r["status"], "project": r["project"], "cloud_platform": r["cloud_platform"],
+              "target": r["account"], "last_attempt": r["last_attempt"], "last_good": r["last_good"],
+              "every": r["every"], "url": r["url"]} for r in rows if r["status"] in ("failed", "stale")]
+    items.sort(key=lambda i: (i["status"] != "failed", i.get("last_good") or ""))
+    stale = [r["last_good"] for r in rows if r["status"] == "stale" and r["last_good"]]
+    good = [r["last_good"] for r in rows if r["last_good"]]
+    return {"accounts": len(rows), "truncated": len(rows) >= COVERAGE_ACCOUNTS, "counts": counts,
+            "last_discovery": max(good, default=None), "oldest_stale": min(stale, default=None),
+            "fresh_days": fresh_days(), "items": items[:MAX_ITEMS], "total": len(items)}
+
+
+async def inventory_rows(db, access: Access, scope: Optional[str]) -> List[dict]:
     """How current each cloud account's inventory is, by the age of its last good
     discovery: within its schedule's interval (plus grace) when it has a discovery
     schedule, else within fresh_days. One status per account:
     running, failed (latest discovery failed), never (no good discovery), stale, current."""
     where = project_filter(access.projects("project_cloud_account_get"), scope)
     if where is None:
-        return {"accounts": 0, "counts": {}, "items": []}
+        return []
 
     # A few set-based queries, joined here: the accounts, the latest discovery and the
     # latest good one per account (one pass each over the requests index), and the
     # enabled discovery schedules.
-    rows = await db["cloud_accounts"].find(where, {"_id": 0, "project_name": 1, "account_id": 1, "cloud_platform": 1})         .limit(COVERAGE_ACCOUNTS).to_list(None)
+    rows = await db["cloud_accounts"].find(where, {"_id": 0, "project_name": 1, "account_id": 1, "cloud_platform": 1,
+                                                   "coverage_exclusions": 1})\
+        .limit(COVERAGE_ACCOUNTS).to_list(None)
 
     async def latest(extra: dict) -> dict:
         pipeline = [
@@ -265,14 +298,11 @@ async def coverage(db, access: Access, scope: Optional[str]) -> dict:
     now = _now()
     window = timedelta(days=fresh_days())
     intervals: Dict[str, Optional[timedelta]] = {}
-    counts = {"current": 0, "stale": 0, "failed": 0, "never": 0, "running": 0}
-    items, good_times = [], []
-    oldest_stale = None
+    out = []
     for row in rows:
         key = (row["project_name"], row["account_id"])
         last, good = last_runs.get(key), good_runs.get(key)
         good_at = _iso((good or {}).get("requested_on"))
-        # the longest interval among the account's discovery schedules, plus grace
         allowed = window
         every = None
         for sched in scheduled.get(key) or []:
@@ -293,23 +323,16 @@ async def coverage(db, access: Access, scope: Optional[str]) -> dict:
             status = "stale"
         else:
             status = "current"
-        counts[status] += 1
-        if good_at:
-            good_times.append(good_at)
-        if status == "stale" and (oldest_stale is None or good_at < oldest_stale):
-            oldest_stale = good_at
-        if status in ("failed", "stale"):
-            project, platform, account = row["project_name"], row.get("cloud_platform"), row["account_id"]
-            items.append({
-                "kind": "coverage", "status": status, "project": project, "cloud_platform": platform,
-                "target": account, "last_attempt": _iso((last or {}).get("requested_on")), "last_good": good_at,
-                "every": int(every.total_seconds()) if every else None,
-                "url": f"{_p(project)}/cloud_accounts/{platform}/{account}",
-            })
-    items.sort(key=lambda i: (i["status"] != "failed", i.get("last_good") or ""))
-    return {"accounts": len(rows), "truncated": len(rows) >= COVERAGE_ACCOUNTS, "counts": counts,
-            "last_discovery": max(good_times, default=None), "oldest_stale": oldest_stale,
-            "fresh_days": window.days, "items": items[:MAX_ITEMS], "total": len(items)}
+        excluded = excluded_from(row, "inventory")
+        if excluded and status not in REAL_PROBLEMS:
+            status = "excluded"   # marked not needed; a real problem (failed) still shows
+        project, platform, account = row["project_name"], row.get("cloud_platform"), row["account_id"]
+        out.append({"project": project, "account": account, "cloud_platform": platform, "status": status,
+                    "excluded": excluded,
+                    "last_attempt": _iso((last or {}).get("requested_on")), "last_good": good_at,
+                    "every": int(every.total_seconds()) if every else None,
+                    "url": f"{_p(project)}/cloud_accounts/{platform}/{account}"})
+    return out
 
 
 async def tasks(db, access: Access, scope: Optional[str]) -> dict:
@@ -372,10 +395,8 @@ async def projects(db, access: Access, scope: Optional[str], limit: int = 6) -> 
     return {"items": items, "total": total}
 
 
-async def checklist(db, access: Access, scope: Optional[str], hidden: bool) -> Optional[dict]:
+async def checklist(db, access: Access, scope: Optional[str], collapsed: bool) -> Optional[dict]:
     """Getting started, from real state. Steps the user can't do are left out."""
-    if hidden:
-        return None
     where = project_filter(access.projects(), scope)
     has_project = where is not None and await db["projects"].count_documents(where, limit=1) > 0
 
@@ -419,19 +440,21 @@ async def checklist(db, access: Access, scope: Optional[str], hidden: bool) -> O
         # shows the no-projects state instead
         if scope is None and access.can_org("org_project_create"):
             return {"create_project": {"title": "Create a project", "url": "/dashboard/projects/create"},
-                    "tracks": []}
+                    "tracks": [], "done": 0, "total": 1, "collapsed": collapsed}
         return None
     steps = [s for t in tracks for s in t["steps"]]
     if not steps or all(s["done"] for s in steps):
         return None
-    return {"create_project": None, "tracks": tracks}
+    return {"create_project": None, "tracks": tracks, "done": sum(1 for s in steps if s["done"]),
+            "total": len(steps), "collapsed": collapsed}
 
 
 # --------------------------------------------------------------------------- Home
 
-ATTENTION_ORDER = {"review_destroy": 0, "review": 1, "alerts": 2, "failure": 3, "coverage": 4, "task": 5}
-SOURCE_LABELS = {"reviews": "Plan reviews", "alerts": "Alerts", "failures": "Failed runs",
-                 "coverage": "Discovery coverage", "tasks": "Tasks"}
+ATTENTION_ORDER = {"review_destroy": 0, "review": 1, "alerts": 2, "compliance": 3, "failure": 4, "coverage": 5,
+                   "token": 6, "task": 7}
+SOURCE_LABELS = {"reviews": "Plan reviews", "alerts": "Alerts", "compliance": "Compliance", "failures": "Failed runs",
+                 "coverage": "Discovery coverage", "tokens": "Your API tokens", "tasks": "Tasks"}
 
 
 def _reason(item: dict) -> str:
@@ -446,6 +469,10 @@ def _reason(item: dict) -> str:
         return "Discovery failed" if item["status"] == "failed" else "Inventory stale"
     if kind == "task":
         return "Blocked" if item.get("status") == "blocked" else "Overdue"
+    if kind == "compliance":
+        return "Violations" if item["status"] == "violations" else "Couldn't run"
+    if kind == "token":
+        return "Expired" if item.get("expired") else "Expires soon"
     return ""
 
 
@@ -470,6 +497,7 @@ async def _section(name: str, make: Callable[[], Awaitable], status: Dict[str, s
 
 
 async def build(db, access: Access, scope: Optional[str], prefs: dict) -> dict:
+    from app import home_status  # it builds on this module
     status: Dict[str, str] = {}
     wanted = {
         "reviews": access.any_projects("project_workspace_execute"),
@@ -481,6 +509,7 @@ async def build(db, access: Access, scope: Optional[str], prefs: dict) -> dict:
         "runs": access.any_projects("project_workspace_get") or access.any_projects("project_workspace_execute")
         or access.any_projects("project_cloud_account_get"),
         "projects": access.any_projects(),
+        "compliance": access.any_projects("project_cloud_account_get"),
     }
     makers = {
         "reviews": lambda: reviews(db, access, scope),
@@ -490,20 +519,30 @@ async def build(db, access: Access, scope: Optional[str], prefs: dict) -> dict:
         "tasks": lambda: tasks(db, access, scope),
         "runs": lambda: recent_runs(db, access, scope),
         "projects": lambda: projects(db, access, scope),
-        "checklist": lambda: checklist(db, access, scope, bool(prefs.get("checklist_hidden"))),
+        # expanded unless the user collapsed it (the old "hidden" setting is ignored)
+        "checklist": lambda: checklist(db, access, scope, bool(prefs.get("checklist_collapsed"))),
+        "compliance": lambda: home_status.compliance_rows(db, access, scope),
+        "tokens": lambda: home_status.expiring_tokens(db, access.username),
+        "platform": lambda: home_status.platform_health(db),
     }
-    names = [n for n in makers if n == "checklist" or wanted.get(n)]
+    always = {"checklist", "tokens"} | ({"platform"} if access.org_admin else set())
+    names = [n for n in makers if n in always or wanted.get(n)]
     results = dict(zip(names, await asyncio.gather(*(_section(n, makers[n], status) for n in names))))
 
     attention, unavailable = [], []
-    for source in ("reviews", "alerts", "failures", "coverage", "tasks"):
+    for source in ("reviews", "alerts", "compliance", "failures", "coverage", "tokens", "tasks"):
         if source not in results:
             continue
         data = results[source]
         if data is None:
             unavailable.append(SOURCE_LABELS[source])
             continue
-        attention += data.get("attention" if source == "tasks" else "items") or []
+        if source == "compliance":
+            attention += home_status.compliance_attention(data)
+        elif source == "tokens":
+            attention += data
+        else:
+            attention += data.get("attention" if source == "tasks" else "items") or []
     for item in attention:
         item["reason"] = _reason(item)
     attention.sort(key=_order_key)
@@ -526,4 +565,9 @@ async def build(db, access: Access, scope: Optional[str], prefs: dict) -> dict:
                                 if results["tasks"] else {})}
     if results.get("checklist"):
         sections["checklist"] = results["checklist"]
+    if "platform" in results:
+        sections["platform"] = {"status": status["platform"], "items": results["platform"] or []}
+    sections["tiles"] = await home_status.tiles(db, access, scope, {
+        "coverage": results.get("coverage"), "alerts": results.get("alerts"), "reviews": results.get("reviews"),
+        "compliance": results.get("compliance")})
     return {"generated_at": _now().isoformat(), "sections": sections}

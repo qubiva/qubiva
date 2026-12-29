@@ -1,7 +1,7 @@
 {% extends "dashboard_base.html" %}
 {% block global_stats_styles %}
 {{ super() }}
-<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/home.css?v=7">
+<link rel="stylesheet" href="{{ static_content_url }}/static/custom/css/home.css?v=16">
 {% endblock %}
 
 {% block title %}Home - Qubiva Dashboard{% endblock %}
@@ -50,13 +50,20 @@
   <div id="home-body" class="d-none">
     <div class="card home-card d-none" id="home-checklist"></div>
 
-    <!-- how current the inventory is: a status line on the page, not another card -->
-    <div class="home-inventory d-none" id="home-coverage" aria-live="polite"></div>
+    <!-- status at a glance: inventory, compliance, alerts, changes (each only for who may see it) -->
+    <div class="home-tiles d-none" id="home-tiles" role="region" aria-label="Status"></div>
 
     <div class="card home-card" id="home-attention">
       <div class="card-header"><h3 class="card-title"><i class="fas fa-exclamation-circle mr-2"></i>Needs attention
         <span class="home-count" id="home-attention-count"></span></h3></div>
       <div class="card-body p-0" id="home-attention-list"></div>
+    </div>
+
+    <!-- org admins: Qubiva's own setup and health -->
+    <div class="card home-card d-none" id="home-platform">
+      <div class="card-header"><h3 class="card-title"><i class="fas fa-heartbeat mr-2"></i>Platform health
+        <span class="home-count" id="home-platform-count"></span></h3></div>
+      <div class="card-body p-0" id="home-platform-list"></div>
     </div>
 
     <div class="row">
@@ -70,7 +77,7 @@
         <div class="card home-card flex-fill d-none" id="home-projects">
           <div class="card-header"><h3 class="card-title"><i class="fas fa-project-diagram mr-2"></i>Your projects
             <span class="home-count" id="home-projects-count"></span></h3>
-            <div class="card-tools"><a href="/dashboard/projects" class="home-link">All projects</a></div></div>
+            <div class="card-tools"><a href="/dashboard/projects" class="home-action">All projects <i class="fas fa-arrow-right"></i></a></div></div>
           <div class="card-body p-0" id="home-projects-list"></div>
         </div>
       </div>
@@ -97,5 +104,5 @@
 
 {% block global_stats_scripts %}
 {{ super() }}
-<script src="{{ static_content_url }}/static/custom/js/home.js?v=5"></script>
+<script src="{{ static_content_url }}/static/custom/js/home.js?v=12"></script>
 {% endblock %}

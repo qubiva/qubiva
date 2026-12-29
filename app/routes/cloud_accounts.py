@@ -9,11 +9,13 @@ import traceback
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app.audit_changes import dict_changes, field_changes
 from app.audit_events import Category, Severity
 from app.auditing import audit, audited
 from app.deps import (
+    db_manager,
     project_manager,
 )
 from app.models import Models
@@ -199,6 +201,45 @@ async def get_cloud_accounts(
     if not success:
         raise HTTPException(status_code=404, detail=cloud_accounts)
     return cloud_accounts
+
+
+# ---- Not needed for this account (Home coverage) ----
+
+class CoverageExclusion(BaseModel):
+    area: str = Field(..., description="inventory (discovery), compliance (benchmarks) or alerts")
+    excluded: bool = Field(..., description="true: not needed for this account; false: include it again")
+
+
+@router.put("/api/v1/projects/{project_name}/cloud_accounts/{cloud_platform}/{account_id}/coverage")
+@permissions(["project_cloud_account_edit"])
+@audited("set_coverage_exclusion", category=Category.CONFIGURATION, severity=Severity.INFO,
+         target_type="cloud_account", target="account_id")
+async def set_coverage_exclusion(
+    project_name: str,
+    cloud_platform: str,
+    account_id: str,
+    body: CoverageExclusion,
+    user: dict = Depends(authenticate_http_user),
+    user_permissions: List[str] = Depends(lambda: []),
+):
+    """Mark the account as not needing discovery, benchmarks or alert forwarding, so Home
+    leaves it out of those blind-spot counts (or include it again). Real problems on the
+    account (a failed discovery, violations, broken forwarding) still show."""
+    from datetime import datetime, timezone
+    from app.home import EXCLUSION_AREAS
+    if body.area not in EXCLUSION_AREAS:
+        raise HTTPException(status_code=400, detail=f"area must be one of: {', '.join(EXCLUSION_AREAS)}")
+    where = {"project_name": project_name, "cloud_platform": cloud_platform.lower(), "account_id": account_id}
+    field = f"coverage_exclusions.{body.area}"
+    if body.excluded:
+        change = {"$set": {field: {"by": user.get("username"), "at": datetime.now(timezone.utc).isoformat()}}}
+    else:
+        change = {"$unset": {field: ""}}
+    result = await db_manager.db["cloud_accounts"].update_one(where, change)
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Cloud account not found in this project")
+    audit.note(area=body.area, not_needed=body.excluded)
+    return {"status": "success", "area": body.area, "excluded": body.excluded}
 
 
 # ---- Cloud account CRUD ----
