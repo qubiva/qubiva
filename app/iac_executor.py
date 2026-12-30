@@ -289,6 +289,14 @@ class IaCJobTrigger:
           Phases are forced to ["apply"] and TF_PLAN_REQUEST_ID is passed to the runner.
         is_speculative: PR speculative plan — skips workspace lock so it runs in parallel.
         """
+        from app.runner_check import NO_KUBERNETES, kubernetes_connected
+        if not kubernetes_connected():
+            # before any lock, queue or state change: an approved plan stays waiting for approval;
+            # a run recorded elsewhere (e.g. a webhook) is marked failed with the plain reason
+            if not plan_request_id:
+                await self.request_tracker.update_error_details(self.request_id, NO_KUBERNETES)
+                await self.request_tracker.update_request_state(self.request_id, 'failed')
+            return {'status': 'error', 'error': NO_KUBERNETES}
         try:
             if plan_request_id:
                 # Apply phase after approval: workspace already locked, skip initial states

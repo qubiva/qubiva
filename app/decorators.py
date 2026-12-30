@@ -71,6 +71,11 @@ def track_request(
                     "Missing required dependencies: request, user, or tracker"
                 )
 
+            # every run needs a runner: refuse plainly, before a run record exists
+            from app.runner_check import NO_KUBERNETES, kubernetes_connected
+            if not kubernetes_connected():
+                raise HTTPException(status_code=503, detail=NO_KUBERNETES)
+
             additional_details = {}
             if additional_details_func:
                 all_inputs = {**kwargs, **await request.json()}

@@ -425,6 +425,18 @@ templates.env.globals["app_base_url"] = get_app_base_url() or ""
 # Exception handlers
 # ---------------------------------------------------------------------------
 
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception):
+    """An error no route handled: a plain message with a reference, never Python internals;
+    the full error is in the log under that reference. Errors routes raise on purpose
+    (HTTPException) keep their own messages."""
+    import uuid
+    ref = uuid.uuid4().hex[:8]
+    logger.error("Unhandled error %s on %s %s", ref, request.method, request.url.path, exc_info=exc)
+    return JSONResponse(status_code=500, content={
+        "detail": f"Something went wrong on the server (reference {ref}). The details are in the Qubiva log."})
+
+
 @app.exception_handler(status.HTTP_403_FORBIDDEN)
 async def custom_403_handler(request: Request, exc: StarletteHTTPException):
     """

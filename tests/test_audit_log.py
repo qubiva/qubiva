@@ -359,7 +359,8 @@ async def test_failed_sign_in_is_audited_and_never_records_the_password():
     assert args[0] == "login_failed" and "pw" not in json.dumps(kwargs)
 
 
-async def test_run_start_is_audited_once_and_tool_runs_are_left_to_their_tool():
+async def test_run_start_is_audited_once_and_tool_runs_are_left_to_their_tool(monkeypatch):
+    monkeypatch.setattr('app.runner_check.kubernetes_connected', lambda: True)   # a run can start
     from app import decorators
     from starlette.requests import Request
 
@@ -388,7 +389,8 @@ async def test_run_start_is_audited_once_and_tool_runs_are_left_to_their_tool():
     assert len(calls) == 1 and calls[0][0] == "terraform_run" and calls[0][3] == "run-1"
 
 
-async def test_a_header_cannot_hide_a_run_from_the_audit_log():
+async def test_a_header_cannot_hide_a_run_from_the_audit_log(monkeypatch):
+    monkeypatch.setattr('app.runner_check.kubernetes_connected', lambda: True)   # a run can start
     from app import decorators
     from starlette.requests import Request
     from fastapi import BackgroundTasks
