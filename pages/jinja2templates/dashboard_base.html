@@ -757,7 +757,8 @@
 
         <script src="{{ static_content_url }}/static/custom/js/permissions-handler.js?v=4"></script>
         <script src="{{ static_content_url }}/static/custom/js/command-palette.js?v=3"></script>
-        <script src="{{ static_content_url }}/static/custom/js/url_path_display.js"></script>
+        <script>window.QubivaPageTitles = {{ (page_titles or {})|tojson }};</script>
+        <script src="{{ static_content_url }}/static/custom/js/url_path_display.js?v=2"></script>
         <script src="{{ static_content_url }}/static/custom/js/prevent_autofill.js?v=2"></script>
     </body>
 </html>

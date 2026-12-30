@@ -508,6 +508,10 @@ app.include_router(home.router)
 app.include_router(app_settings.router)
 app.include_router(lists_routes.router)
 
+# Each page's title (from @page), for the breadcrumb: the same names the menu and search use
+from app.pages import pages as _declared_pages  # noqa: E402
+templates.env.globals["page_titles"] = {pg.path: pg.title for pg in _declared_pages(app)}
+
 
 if __name__ == "__main__":
     import uvicorn

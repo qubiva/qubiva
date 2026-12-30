@@ -315,6 +315,37 @@ async def test_only_the_end_of_a_long_log_is_stored_says_so():
     assert any("only its end is stored" in x for x in ws.lines())
 
 
+class ShortRangeLoki(FakeLoki):
+    """A Loki whose max_query_length is 30 days: it refuses (400) any longer search."""
+    async def get(self, url, params):
+        if NOW_NS - int(params["start"]) > 31 * 86400 * 10**9:
+            self.calls += 1
+
+            class R:
+                status_code, text = 400, "the query time range exceeds the limit (limit: 30d1h)"
+            return R()
+        return await super().get(url, params)
+
+
+async def test_a_refused_long_search_is_not_the_store_failing(monkeypatch):
+    # nothing stored for this run, and Loki won't search 91 days back: there is simply no log
+    loki = ShortRangeLoki([])
+    rows, complete = await loki_service(monkeypatch, loki).read_log_entries("r1")
+    assert rows == [] and complete is True
+    assert loki.calls == 3            # 7 days, 30 days, then one refused 91-day try: no retries
+    s = streamer({"state": "completed"}, [])
+    s.log_persistence = loki_service(monkeypatch, ShortRangeLoki([]))
+    ws = FakeSocket()
+    await s.stream_logs(ws, "r1")
+    assert any("No stored logs" in x for x in ws.lines())
+    assert not any("not responding" in x for x in ws.lines())
+
+
+async def test_a_log_within_the_short_range_is_read_whole(monkeypatch):
+    rows, complete = await loki_service(monkeypatch, ShortRangeLoki(SIX_THOUSAND)).read_log_entries("r1")
+    assert len(rows) == 6000 and complete is True
+
+
 def test_ls_module_exports_the_finished_states_the_page_uses():
     page_states = {'completed', 'benchmark succeeded', 'benchmark failed', 'execution failed', 'failed',
                    'timed out', 'cancelled', 'rejected', 'approval_timed_out'}

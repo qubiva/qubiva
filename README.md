@@ -158,6 +158,7 @@ Qubiva brings these capabilities together into a single self-hosted Kubernetes-n
 
 ### What Qubiva provides
 
+- A Dashboard of what needs attention across every project, and search for anything (Ctrl/Cmd+K)
 - Infrastructure as Code execution
 - Multi-cloud resource discovery using SQL
 - Compliance benchmarks and policy enforcement
@@ -168,6 +169,7 @@ Qubiva brings these capabilities together into a single self-hosted Kubernetes-n
 - Shared credentials and project isolation
 - Scheduled automation and alerts
 - SSO, RBAC, and audit trails
+- App Settings: everyday configuration changed in the app, not only in Helm
 
 ---
 
@@ -255,6 +257,7 @@ Requires the AI Gateway (LiteLLM proxy) to be enabled in your Helm deployment. F
 - Scheduled automation
 - Email alerts
 - GitHub integration
+- App Settings for org admins (warm runners, run limits, retention, Cloud Analyst, banner); Helm can lock any of them
 
 ---
 
@@ -324,51 +327,60 @@ Inbound connections are needed only for optional webhooks: GitHub (pushes and pu
 
 ## Configuration
 
-Qubiva uses a layered configuration system:
+Qubiva uses a layered configuration system, the later winning:
 
 1. Image defaults (`app_config.default.json`)
-2. ConfigMap overrides (`/app/config/app_config.json`)
-3. Environment variables and secrets
+2. Helm values (rendered into the ConfigMap `/app/config/app_config.json`), plus environment variables and secrets
+3. **App Settings** (Settings > App Settings): what an org admin changes in the app. Every change is audited.
+
+To keep a setting as Helm says it (for GitOps), list it in `settings.locked`; App Settings then shows it read-only:
+
+```yaml
+settings:
+  locked: ["runner_pools.iac.pool_size", "cloud_analyst.enabled"]
+```
 
 ---
 
 ## IaC Engine
 
-OpenTofu is the default engine.
+OpenTofu is the default engine. To use Terraform instead, set it when you install:
 
-Switch to Terraform:
-
-```json
-{
-  "terraform": {
-    "engine": "terraform"
-  }
-}
+```yaml
+iacEngine: terraform
 ```
+
+**Choose the engine at install and don't change it afterwards.** Every workspace runs with the one
+engine set here, so changing it switches all existing workspaces at their next run: their version
+numbers then mean a different product, providers come from a different registry, and state written by
+OpenTofu is not guaranteed to work with Terraform again.
 
 ---
 
 ## Cloud Analyst Configuration
 
-Bring your own LLM.
+Bring your own LLM: any OpenAI-compatible API.
 
-Supports any OpenAI-compatible API.
+The Cloud Analyst is **off until an admin switches it on**. A model and API key alone don't turn it
+on. It works only when it is switched on *and* a model provider, model and API key are set; until
+then nobody sees it.
 
-```json
-{
-  "cloud_analyst": {
-    "enabled": true,
-    "llm": {
-      "provider": "openai",
-      "model": "gpt-4o",
-      "base_url": "https://api.openai.com/v1/",
-      "api_key_env": "LLM_API_KEY"
-    }
-  }
-}
+With Helm:
+
+```yaml
+cloudAnalyst:
+  enabled: true
+  llm:
+    provider: openai
+    model: gpt-4o
+    baseUrl: ""          # only for other providers or a gateway
+secrets:
+  llmApiKey: "<your key>"   # stored in the Kubernetes Secret as LLM_API_KEY
 ```
 
-Set `LLM_API_KEY` using an environment variable or Kubernetes secret.
+Or in the app: **Settings > App Settings > Cloud Analyst** has the switch, the provider, model and API
+address, and the API key. A key entered there is stored encrypted and never shown again; a key set in
+Helm (`LLM_API_KEY`) always wins. Retention for conversations (age, and how many per person) is there too.
 
 ---
 
@@ -385,15 +397,8 @@ aiGateway:
 
 The gateway URL and master key are wired automatically when `aiGateway.enabled: true`.
 
-Configure spend log retention (default: 90 days):
-
-```json
-{
-  "ai_governance": {
-    "spend_logs_retention_days": 90
-  }
-}
-```
+Spend records are kept for 90 days by default. Change it in **Settings > App Settings > History**
+(*AI spend records kept for*).
 
 ---
 
@@ -405,7 +410,14 @@ Configure spend log retention (default: 90 days):
 | `image.tag` | Chart appVersion | Image tag |
 | `ingress.enabled` | `false` | Enable Ingress |
 | `ingress.host` | `qubiva.local` | Ingress hostname |
-| `iacEngine` | `tofu` | IaC engine (`tofu` or `terraform`) |
+| `iacEngine` | `tofu` | IaC engine (`tofu` or `terraform`); choose at install, don't change later |
+| `cloudAnalyst.enabled` | `false` | Switch the Cloud Analyst on (it also needs a model and an API key) |
+| `cloudAnalyst.llm.provider` / `.model` / `.baseUrl` | (empty) | The Cloud Analyst's model |
+| `secrets.llmApiKey` | (empty) | The model's API key (wins over a key set in App Settings) |
+| `mcp.enabled` | `true` | The MCP server at `/mcp` (off here means off for everyone) |
+| `inventory.freshDays` | `7` | When an unscheduled account's inventory counts as out of date |
+| `audit.retentionDays` | `365` | How long audit events are kept |
+| `settings.locked` | `[]` | App Settings to keep as Helm says (shown read-only in the app) |
 | `mongodb.enabled` | `true` | Deploy bundled MongoDB |
 | `secrets.*` | (required) | Database URL, encryption keys, API keys |
 

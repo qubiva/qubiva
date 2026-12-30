@@ -175,8 +175,13 @@ class LogPersistenceService:
     # Pauses before retrying a failed page (so three tries in all).
     RETRY_DELAYS = (0.5, 1.5)
 
+    class Refused(Exception):
+        """Loki answered but refused the query (4xx), e.g. a time range longer than its
+        max_query_length. Not the store failing: retrying won't help, and nothing is lost."""
+
     async def _query_page(self, client, request_id: str, start_ns: int, end_ns: int):
-        """One Loki page: (timestamp_ns, line, phase) tuples in time order, or None on error."""
+        """One Loki page: (timestamp_ns, line, phase) tuples in time order, None when the store
+        failed (5xx, so it may work on a retry), or Refused when Loki refused the query (4xx)."""
         params = {
             "query": f'{{app="qubiva", request_id="{request_id}"}}',
             "direction": "forward",
@@ -185,6 +190,8 @@ class LogPersistenceService:
             "end": str(end_ns),
         }
         resp = await client.get(f"{self.loki_url}/loki/api/v1/query_range", params=params)
+        if 400 <= resp.status_code < 500:
+            raise self.Refused(f"{resp.status_code}: {resp.text[:200]}")
         if resp.status_code != 200:
             logger.warning(f"Loki query failed ({resp.status_code}): {resp.text[:200]}")
             return None
@@ -202,6 +209,8 @@ class LogPersistenceService:
         for attempt in range(len(self.RETRY_DELAYS) + 1):
             try:
                 page = await self._query_page(client, request_id, start_ns, end_ns)
+            except self.Refused:
+                raise
             except Exception as e:
                 logger.warning(f"Loki query error for {request_id}: {e}")
                 page = None
@@ -223,9 +232,14 @@ class LogPersistenceService:
             client = self._get_client()
             end_ns = int(datetime.now(timezone.utc).timestamp() * 1e9)
             failed = False
-            for days_back in (7, 30, 91):  # Loki refuses one query longer than 93 days
+            for days_back in (7, 30, 91):  # Loki refuses one query longer than its max_query_length
                 start_ns = end_ns - int(days_back * 86400 * 1e9)
-                page = await self._query_page_retrying(client, request_id, start_ns, end_ns)
+                try:
+                    page = await self._query_page_retrying(client, request_id, start_ns, end_ns)
+                except self.Refused as e:
+                    # this Loki won't search that far back: the narrower ranges were all it holds
+                    logger.info(f"Loki refused a {days_back}-day search for {request_id} ({e}); not searching further")
+                    break
                 if page is None:
                     failed = True
                     continue  # try a wider range; if all fail, nothing is known
@@ -235,7 +249,10 @@ class LogPersistenceService:
                 while len(page) >= self.PAGE_SIZE:
                     if len(rows) >= self.MAX_LINES:
                         return rows, False
-                    page = await self._query_page_retrying(client, request_id, rows[-1][0] + 1, end_ns)
+                    try:
+                        page = await self._query_page_retrying(client, request_id, rows[-1][0] + 1, end_ns)
+                    except self.Refused:
+                        page = None
                     if page is None:
                         logger.warning(f"Loki failed part way through the log of {request_id}: "
                                        f"read {len(rows)} lines, the rest is missing")
