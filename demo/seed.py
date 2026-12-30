@@ -1875,7 +1875,9 @@ def seed(db, fernet):
                                "start_date": sprint_start.isoformat(), "end_date": (sprint_start + timedelta(days=13)).isoformat(),
                                "goal": "Harden production and close open compliance findings",
                                "created_at": iso(NOW - timedelta(days=5)), "updated_at": iso(NOW - timedelta(days=5))})
-    print("  Created sprints")
+        # the Tasks page opens on the current sprint: the project's tasks are in it
+        db.tasks.update_many({"project_name": proj}, {"$set": {"sprintId": f"{sprint_start.year}-1"}})
+    print("  Created sprints (with the projects' tasks in them)")
 
     # ── Alerts (acme-platform) ──────────────────────────────────────────
     alerts = [

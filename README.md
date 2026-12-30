@@ -175,7 +175,7 @@ Qubiva brings these capabilities together into a single self-hosted Kubernetes-n
 
 ## Screenshots
 
-[![Qubiva dashboard](screenshots/screenshot_01_dashboard.png)](https://qubiva.github.io/qubiva/screenshots/)
+[![Qubiva dashboard](screenshots/screenshot_01_dashboard.png?v=0.8.0)](https://qubiva.github.io/qubiva/screenshots/)
 
 **[View all screenshots →](https://qubiva.github.io/qubiva/screenshots/)**
 
