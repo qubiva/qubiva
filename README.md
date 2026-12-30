@@ -76,6 +76,19 @@ helm install qubiva oci://ghcr.io/qubiva/charts/qubiva \
 
 Encryption keys and secrets are auto-generated on first install and preserved across upgrades.
 
+### Upgrading
+
+```bash
+helm upgrade qubiva oci://ghcr.io/qubiva/charts/qubiva \
+  --namespace qubiva --reuse-values
+```
+
+Notes for specific versions:
+
+- **v0.8.0:** the Cloud Analyst is now switched on by hand. It is off until you set
+  `cloudAnalyst.enabled: true` (or turn it on in **Settings > App Settings**), and it also needs a
+  model and an API key. If you set up a model through Helm, switch it on after upgrading.
+
 ### Provide your own encryption key
 
 ```bash
