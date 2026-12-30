@@ -96,9 +96,6 @@ runnerPools:
   quotas:
     maxConcurrentPerProject: 0
 
-# -- Cloud Analyst (AI chat) LLM configuration
-# Set provider + model + baseUrl + llmApiKey to enable AI-powered cloud analysis.
-# Any OpenAI-compatible API endpoint is supported (OpenAI, Groq, Azure OpenAI, etc.)
 # -- MCP server at /mcp: lets AI apps and agents (any MCP client) use Qubiva's
 # tools with a user's API token and permissions. false turns it off for everyone;
 # org admins can also switch it off in Settings -> MCP Server.
@@ -117,8 +114,9 @@ inventory:
 settings:
   locked: []
 
-# -- Cloud Analyst: off until switched on here or in Settings > App Settings. A model and
-# API key alone don't turn it on.
+# -- Cloud Analyst (AI chat): off until switched on here or in Settings > App Settings, and
+# it also needs provider + model (+ baseUrl for non-OpenAI) and an API key (secrets.llmApiKey).
+# A model and key alone don't turn it on. Any OpenAI-compatible API (OpenAI, Groq, Azure OpenAI...).
 cloudAnalyst:
   enabled: false
   llm:
