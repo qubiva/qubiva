@@ -26,6 +26,7 @@ services:
 
   demo-seed:
     image: ghcr.io/qubiva/qubiva:latest
+    pull_policy: always   # always the current release, never an image left over from an earlier run
     depends_on:
       mongodb:
         condition: service_healthy
@@ -42,6 +43,7 @@ services:
 
   mock-ai-gateway:
     image: ghcr.io/qubiva/qubiva:latest
+    pull_policy: always   # always the current release, never an image left over from an earlier run
     entrypoint: python
     command: ["/demo/mock_ai_gateway.py"]
     volumes:
@@ -55,6 +57,7 @@ services:
 
   qubiva:
     image: ghcr.io/qubiva/qubiva:latest
+    pull_policy: always   # always the current release, never an image left over from an earlier run
     ports:
       - "80:8000"
     depends_on:
