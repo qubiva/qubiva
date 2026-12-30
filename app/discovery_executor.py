@@ -231,6 +231,12 @@ class DiscoveryJobTrigger:
         mod_github_url=None,
         mod_name=None,
     ):
+        from app.runner_check import NO_KUBERNETES, kubernetes_connected
+        if not kubernetes_connected():
+            # a run recorded elsewhere (e.g. a schedule) is marked failed with the plain reason
+            await self.request_tracker.update_error_details(self.request_id, NO_KUBERNETES)
+            await self.request_tracker.update_request_state(self.request_id, "failed")
+            return {"status": "error", "error": NO_KUBERNETES}
         try:
             await self.request_tracker.update_request_state(self.request_id, "queued")
 
