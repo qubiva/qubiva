@@ -74,7 +74,7 @@ services:
       LOG_LEVEL: "INFO"
       LOKI_URL: "http://loki:3100"
       MASTER_ADMIN_USER: "admin@qubiva.local"
-      RELEASE_VERSION: "v0.1.0-demo"
+      RELEASE_VERSION: "demo"
       APP_BANNER_MESSAGE: "Demo environment with sample data. Some features require Kubernetes and are not available here. Do not enter real cloud credentials. Data will be lost when containers are removed. Deploy via Helm for the full experience."
       ARTIFACTS_STORAGE_PATH: "/app/data/artifacts"
       LLM_API_KEY: "${LLM_API_KEY}"

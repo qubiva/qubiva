@@ -40,8 +40,19 @@ document.addEventListener("DOMContentLoaded", function() {
         'manage-roles': 'Manage Roles',
     };
 
-    // Get display name: use map for known routes, leave dynamic values untouched
+    // A page's own title (its @page declaration, as the menu and search show it) when the path
+    // up to this segment is a page and this segment is part of its address, not a name in it
+    // (a project, account or workspace name is shown as it is). Else the map, else as it is.
+    const titles = window.QubivaPageTitles || {};
+    const titleFor = (index) => {
+        const parts = pathSegments.slice(1, index + 1);
+        const asPage = parts.map((p, i) => (i === 2 && parts[0] === 'dashboard' && parts[1] === 'projects') ? '{project_name}' : p);
+        if (asPage[asPage.length - 1] === '{project_name}') return null;
+        return titles['/' + asPage.join('/')] || null;
+    };
     const getDisplayName = (segment, index) => {
+        const title = titleFor(index);
+        if (title) return title;
         if (displayNameMap.hasOwnProperty(segment)) {
             return displayNameMap[segment];
         }

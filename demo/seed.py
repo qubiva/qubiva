@@ -1332,7 +1332,7 @@ def seed(db, fernet):
     # Helper: generate realistic terraform plan output text
     def tf_plan_output(add=0, change=0, destroy=0, replace=0):
         lines = [
-            "Terraform used the selected providers to generate the following execution plan.",
+            "OpenTofu used the selected providers to generate the following execution plan.",
             "Resource actions are indicated with the following symbols:",
         ]
         if add:    lines.append("  + create")
@@ -1340,7 +1340,7 @@ def seed(db, fernet):
         if destroy:lines.append("  - destroy")
         if replace:lines.append("-/+ destroy and then create replacement")
         lines.append("")
-        lines.append("Terraform will perform the following actions:")
+        lines.append("OpenTofu will perform the following actions:")
         lines.append("")
         total = add + change + destroy + replace
         if total == 0:
@@ -1352,6 +1352,36 @@ def seed(db, fernet):
             if destroy: parts.append(f"{destroy} to destroy")
             if replace: parts.append(f"{replace} to replace (destroy then create)")
             lines.append(f"Plan: {', '.join(parts)}.")
+        return "\n".join(lines)
+
+    def run_log(doc):
+        """The run's log as the log viewer shows it: init, the plan, and the apply when it ran."""
+        ws = doc.get("workspace_name") or "workspace"
+        s = doc.get("plan_summary") or {}
+        cloud = (db.workspaces.find_one({"name": ws}, {"cloud_platform": 1}) or {}).get("cloud_platform") or "aws"
+        provider = {"azure": "azurerm", "gcp": "google"}.get(cloud, "aws")
+        lines = ["Qubiva: > Preparing the runner", f"Cloning {doc.get('repo_full_name') or 'repository'} ...",
+                 "", "Initializing the backend...", "", 'Successfully configured the backend "kubernetes"!',
+                 "", "Initializing provider plugins...", f'- Finding hashicorp/{provider} versions matching "~> 5.0"...',
+                 f"- Installing hashicorp/{provider} v5.82.2...", f"- Installed hashicorp/{provider} v5.82.2 (signed, key ID 0C0AF313E5FD9F80)",
+                 "", "OpenTofu has been successfully initialized!", "", f"Workspace: {ws}", ""]
+        lines += (doc.get("plan_output") or "").split("\n")
+        state = doc.get("state") or ""
+        if state == "completed" and "apply" in (doc.get("phases") or []):
+            add, change, destroy = int(s.get("add") or 0), int(s.get("change") or 0), int(s.get("destroy") or 0)
+            replace = int(s.get("replace") or 0)
+            lines += ["", "--- Apply phase ---", ""]
+            for i in range(add + replace):
+                lines.append(f"module.{ws.replace('-', '_')}.resource_{i + 1}: Creating...")
+                lines.append(f"module.{ws.replace('-', '_')}.resource_{i + 1}: Creation complete after {3 + i * 2}s")
+            for i in range(change):
+                lines.append(f"module.{ws.replace('-', '_')}.setting_{i + 1}: Modifying...")
+                lines.append(f"module.{ws.replace('-', '_')}.setting_{i + 1}: Modifications complete after 2s")
+            lines += ["", f"Apply complete! Resources: {add + replace} added, {change} changed, {destroy + replace} destroyed."]
+        elif state == "execution failed":
+            lines += ["", "--- Apply phase ---", "",
+                      "Error: creating EKS Node Group: operation error EKS: CreateNodegroup, InvalidParameterException:",
+                      "  the requested instance type is not supported in the chosen Availability Zone", ""]
         return "\n".join(lines)
 
     iac_runs = [
@@ -1532,8 +1562,9 @@ def seed(db, fernet):
             "approved_at": approved_at,
             "rejected_by": r.get("rejected_by"),
         }
+        doc["partial_logs"] = run_log(doc)
         db.requests.insert_one(doc)
-    print("  Created IaC run history (10 runs with full metadata)")
+    print("  Created IaC run history (10 runs with full metadata, and their logs)")
 
     # ── AWS Discovery runs (acme-platform) — 4 runs for trend charts ───
     aws_disc_runs = [
@@ -1770,6 +1801,81 @@ def seed(db, fernet):
         },
     ])
     print("  Created discovery configs")
+
+    # ── Repositories, credentials, schedules, alert forwarding, sprints ───
+    # so every page has something real to show: repositories used by workspaces and by a
+    # scheduled custom benchmark, a credential shared by an account, accounts that forward
+    # alerts and ones that don't, discovery on a schedule, and a sprint in progress.
+    db.github_repos.insert_many([
+        {"project_name": "acme-platform", "repo_name": "acme-corp~infra-aws", "repo_url": "https://github.com/acme-corp/infra-aws",
+         "branch": "main", "terraform_config_path": "environments/prod", "policy_governance_path": "policies",
+         "discovery_queries_path": "", "custom_benchmark_path": "", **audit},
+        {"project_name": "acme-platform", "repo_name": "acme-corp~landing-zones", "repo_url": "https://github.com/acme-corp/landing-zones",
+         "branch": "main", "terraform_config_path": "azure", "policy_governance_path": "", "discovery_queries_path": "",
+         "custom_benchmark_path": "", **audit},
+        {"project_name": "acme-platform", "repo_name": "acme-corp~compliance-checks",
+         "repo_url": "https://github.com/acme-corp/compliance-checks.git", "branch": "main", "terraform_config_path": "",
+         "policy_governance_path": "", "discovery_queries_path": "queries", "custom_benchmark_path": "benchmarks", **audit},
+        {"project_name": "acme-platform", "repo_name": "acme-corp~sandbox-experiments",
+         "repo_url": "https://github.com/acme-corp/sandbox-experiments", "branch": "dev", "terraform_config_path": "",
+         "policy_governance_path": "", "discovery_queries_path": "", "custom_benchmark_path": "", **audit},
+        {"project_name": "finops-dashboard", "repo_name": "acme-corp~finops-pipeline", "repo_url": "https://github.com/acme-corp/finops-pipeline",
+         "branch": "main", "terraform_config_path": "terraform", "policy_governance_path": "", "discovery_queries_path": "",
+         "custom_benchmark_path": "", **audit},
+    ])
+    for ws, repo in (("network-prod", "acme-corp~infra-aws"), ("eks-cluster", "acme-corp~infra-aws"),
+                     ("azure-landing-zone", "acme-corp~landing-zones"), ("cost-collector", "acme-corp~finops-pipeline")):
+        db.workspaces.update_one({"name": ws}, {"$set": {"github_repo_name": repo}})
+    print("  Created repositories")
+
+    db.credentials.insert_many([
+        {"project_name": "finops-dashboard", "credential_name": "finops-aws-readonly", "credential_type": "aws",
+         "auth_secrets": {"type": "key_pair", "access_key_id": encrypt(fernet, "AKIAI44QH8DHBEXAMPLE"),
+                          "secret_access_key": encrypt(fernet, "je7MtGbClwBF/2Zp9Utk/h3yCo8nvbEXAMPLEKEY")}, **audit},
+        {"project_name": "acme-platform", "credential_name": "org-audit-aws", "credential_type": "aws",
+         "auth_secrets": {"type": "key_pair", "access_key_id": encrypt(fernet, "AKIAIOSFODNN7AUDIT01"),
+                          "secret_access_key": encrypt(fernet, "audit/K7MDENG/bPxRfiCYEXAMPLEKEY")}, **audit},
+        {"project_name": "acme-platform", "credential_name": "gcp-billing-reader", "credential_type": "gcp",
+         "auth_secrets": {"type": "gcp_service_account",
+                          "gcp_service_account_key": encrypt(fernet, '{"type":"service_account","project_id":"acme-billing"}')}, **audit},
+    ])
+    # the FinOps account signs in with the shared credential instead of its own keys
+    db.cloud_accounts.update_one({"account_id": "987654321098"},
+                                 {"$set": {"credential_reference": "finops-aws-readonly"}, "$unset": {"auth_secrets": ""}})
+    print("  Created credentials")
+
+    # alert forwarding set up on two accounts (the others show "not sending")
+    for acct in ("123456789012", "987654321098"):
+        db.cloud_accounts.update_one({"account_id": acct}, {"$set": {"alert_configuration": {
+            "configured": True, "status": "valid", "configured_at": iso(NOW - timedelta(days=20))}}})
+
+    # weekly, so nothing runs during a demo session (the demo has no Kubernetes to run it)
+    weekly = "cron(0 6 ? * MON *)"
+    next_monday = (NOW + timedelta(days=(7 - NOW.weekday()) % 7 or 7)).replace(hour=6, minute=0, second=0, microsecond=0)
+    schedules = [
+        ("sched-disc-aws", "acme-platform", "aws", "123456789012", {"run_type": "discovery"}),
+        ("sched-disc-gcp", "acme-platform", "gcp", "acme-prod-123456", {"run_type": "discovery"}),
+        ("sched-bench-az", "acme-platform", "azure", "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+         {"run_type": "benchmark", "use_auto_benchmark": False, "git_repo": "https://github.com/acme-corp/compliance-checks.git"}),
+    ]
+    for sid, proj, plat, acct, payload in schedules:
+        db.schedules.insert_one({
+            "schedule_id": sid, "requested_by": "admin@qubiva.local",
+            "endpoint": f"/api/v1/projects/{proj}/cloud_accounts/{plat}/{acct}/run_query",
+            "payload": {"cloud_account": acct, "cloud_platform": plat, **payload},
+            "frequency": weekly, "frequency_type": "cron", "project_name": proj, "status": "enabled",
+            "created_at": iso(NOW - timedelta(days=30)), "last_modified": iso(NOW - timedelta(days=30)),
+            "next_run": iso(next_monday),
+        })
+    print("  Created schedules")
+
+    sprint_start = (NOW - timedelta(days=4)).date()
+    for proj in ("acme-platform", "finops-dashboard"):
+        db.sprints.insert_one({"id": f"{sprint_start.year}-1", "project_name": proj,
+                               "start_date": sprint_start.isoformat(), "end_date": (sprint_start + timedelta(days=13)).isoformat(),
+                               "goal": "Harden production and close open compliance findings",
+                               "created_at": iso(NOW - timedelta(days=5)), "updated_at": iso(NOW - timedelta(days=5))})
+    print("  Created sprints")
 
     # ── Alerts (acme-platform) ──────────────────────────────────────────
     alerts = [
